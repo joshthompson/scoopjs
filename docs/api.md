@@ -39,6 +39,7 @@ class Scene<C extends AnyController = AnyController> {
 	getControllersByType<T = AnyController>(type: string): T[]
 	controllersAt(point: Vector): C[]
 	canvasIssues(): CanvasIssue[]
+	solidRectsThisTick(): Rect[]
 	getSolidControllerRects(): Rect[]
 	resolveAsset(url: string): string
 	isActive(): boolean
@@ -60,6 +61,9 @@ One running game world. It starts as soon as it's made. See
 - `canvasIssues` lists the [Canvas Issues](/renderers/canvas-issues) so far.
 - `getSolidControllerRects` gives the solid boxes of the Controllers added
   to the Scene itself.
+- `solidRectsThisTick` gives the solid boxes that block Controllers this
+  Tick: where the solids were as it started. Outside a Tick it's the same
+  as `getSolidControllerRects`. The list is shared: don't change it.
 - `isActive` is false while it's loading or a Modal is up.
 - `destroy` stops it for good. Its Renderer calls it when it's unmounted.
 - `setup`, `load` and `preloadAssets` are public too, but the Scene runs
@@ -84,6 +88,8 @@ interface SceneOptions {
 	standbyFrames?: boolean // false
 	frameClock?: 'tick' | 'display' // 'tick'
 	skipChildren?: boolean // false
+	volatile?: boolean // false
+	checkSignals?: boolean // false
 }
 ```
 
@@ -176,8 +182,13 @@ interface ControllerProps<T extends ControllerBaseType> {
 	}) => void
 	draw?: (data: DrawData<T>) => void
 	drawReach?: DrawReach
+	volatile?: boolean
 }
 ```
+
+`volatile` has the Canvas Renderer read the Controller afresh every paint,
+rather than when a signal changes. Without it, the Scene's `volatile`
+decides. See [Canvas Renderer](/renderers/canvas-renderer#following-signals).
 
 ### `ControllerBaseType`
 
@@ -470,6 +481,7 @@ function blockBySolidsRectPlayer(
 ): void
 ```
 
+- During a Tick, both block by where the solids were as the Tick started.
 - `SolidRect` is a Controller's `solid` option: nothing, its whole box, or
   a rect from its position.
 - `isOverlapping` is whether two rects overlap; touching counts.
@@ -551,3 +563,13 @@ interface CanvasIssue {
 
 One [Canvas Issue](/renderers/canvas-issues), as `scene.canvasIssues()`
 gives it.
+
+### `traceCreation`
+
+```ts
+function traceCreation(on: boolean): void
+```
+
+Whether each Controller keeps where it was created, for a Canvas Issue's
+`createdAt` and `calledFrom`. On in development, off in a production
+build. It applies to Controllers created after it's called.

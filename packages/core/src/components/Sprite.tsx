@@ -16,6 +16,7 @@ import type { Scene } from '../Scene'
 import { SceneContext } from '../SceneContext'
 import { childrenToDraw } from '../children'
 import { createFrameStepper, frameInterval, parseFrame } from '../frames'
+import { styleTranslate } from '../geometry'
 import type { Vector } from '../types'
 
 export interface Sprite {
@@ -184,12 +185,18 @@ export const Sprite: Component<Sprite & SpriteExtendedProps> = (props) => {
 		}
 		return camera() * parallax
 	}
-	const top = createMemo(
-		() => `${props.y - offset(() => scene.canvas.get().y())}px`,
+	const x = () => props.x - offset(() => scene.canvas.get().x())
+	const y = () => props.y - offset(() => scene.canvas.get().y())
+	// Placed with `translate` where it can be, which the browser moves
+	// without laying the page out again: on top of any the style has itself.
+	// How far that is changes far less often than where the Sprite is.
+	const moved = createMemo(() =>
+		styleTranslate(props.style, props.width, props.height),
 	)
-	const left = createMemo(
-		() => `${props.x - offset(() => scene.canvas.get().x())}px`,
-	)
+	const translate = createMemo(() => {
+		const by = moved()
+		return by ? `${x() + by.x}px ${y() + by.y}px` : undefined
+	})
 
 	return (
 		<div
@@ -202,8 +209,8 @@ export const Sprite: Component<Sprite & SpriteExtendedProps> = (props) => {
 			class={props.class}
 			style={{
 				position: 'absolute',
-				top: top(),
-				left: left(),
+				top: moved() ? '0px' : `${y()}px`,
+				left: moved() ? '0px' : `${x()}px`,
 				transform: `scale(${(props.xScale ?? 1).toString()}, ${(props.yScale ?? 1).toString()})`,
 				width: `${props.width}px`,
 				height: `${props.height}px`,
@@ -213,6 +220,7 @@ export const Sprite: Component<Sprite & SpriteExtendedProps> = (props) => {
 					? `${props.origin.x}px ${props.origin.y}px`
 					: 'center',
 				...props.style,
+				translate: translate() ?? props.style?.translate,
 			}}
 			onClick={props.onClick}
 			onKeyDown={props.onClick}

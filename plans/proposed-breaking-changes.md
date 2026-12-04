@@ -9,7 +9,34 @@ Written on 4 December 2026, after the pass that sped up the Canvas Renderer
 without changing what it draws. That pass took what could be had for free.
 These are what's left, in order of how much they're worth.
 
-Nothing here is decided. The figures are from one laptop, in Chrome and
+**All five were made in 0.4.0**, with what they turned out to save below.
+How to upgrade a game is in `docs/upgrading-to-0.4.md`. The rest of this
+page is the proposal as it was written, kept for the reasoning.
+
+| | Change | Measured, 0.3.1 against 0.4.0 |
+|---|---|---|
+| 1 | The Canvas Renderer follows signals | A race in run-game: 36.3 ms/s of engine and game script down to 20.7 (−43%); the engine's own 23.1 down to 11.1 (−52%). A paint of a 5,000-Controller level, one in ten moving: 3.82 ms down to 1.10 (−71%). Every Sprite moving: no change |
+| 2 | Solids are read once a Tick | 200 blocked by 300 solids: a Tick 3.34 ms down to 0.81 (−76%) |
+| 3 | The DOM Renderer places Sprites with `translate` | 1,000 moving Sprites: layout 22 ms/s down to none; the main thread's work down about 4% (635 ms/s to 612). Less than estimated: script, not layout, is most of it |
+| 4 | The Asset Resolver follows signals | Not measured apart from 1: one call into the game saved for every Sprite, every paint |
+| 5 | Where a Controller was created is only kept in development | Creating one, in production: 7.7 µs down to 2.8 (−63%) |
+
+What turned out differently from the proposal:
+
+- Following is lazy. A changed signal only marks its Controller, which is
+  read at the next paint. Solid's memos work their values out as signals
+  change, which moved the work into the Tick instead of saving it.
+- Following one read costs around ten times what reading it afresh does. So
+  a Controller that changes for two paints running is read afresh for the
+  next 60, then followed again, for twice as long each time it hasn't
+  settled. Without that, a Scene where everything moves was slower than
+  0.3.1.
+- `volatile` is on the Controller and the Scene, and `checkSignals` finds
+  what needs it.
+- The trace switch reads Vite's `MODE`, not `DEV`: ScoopJS's own build
+  settles `DEV` before a game's can.
+
+Nothing here was decided when it was written. The figures are from one laptop, in Chrome and
 Node, and are the engine's own time, not a whole frame's. A phone is several
 times slower, so the milliseconds matter more there than they look here.
 

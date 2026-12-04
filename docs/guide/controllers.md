@@ -41,6 +41,7 @@ The options:
 | `blockedBySolid` | Stops it moving into solid Controllers. See [Collision](/guide/collision). |
 | `draw` | Its [Draw Hook](/renderers/draw-hooks), for the Canvas Renderer. |
 | `drawReach` | How far its Draw Hook paints past its box. See [Draw Hooks](/renderers/draw-hooks#drawreach). |
+| `volatile` | Has the Canvas Renderer read it afresh every paint, for values that change without a signal. See [Canvas Renderer](/renderers/canvas-renderer#following-signals). |
 
 ## Its data: `init`
 

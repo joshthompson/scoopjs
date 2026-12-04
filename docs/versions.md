@@ -4,6 +4,43 @@ ScoopJS is pre-1.0: any minor version can break the API. This page sums up
 what each release brought and what to change when you upgrade. Every
 change, in full, is in the [Changelog](/changelog).
 
+## 0.4.0
+
+**Faster, by reading less.** Five changes to when the engine reads a game's
+values, and to what it puts on the page. No feature is taken away.
+
+- **The Canvas Renderer follows signals**, as the DOM Renderer does. It
+  keeps what it worked out for each Controller, and reads it again only
+  when a signal that went into it changes. A real race in run-game spends
+  43% less time in engine and game script. A Controller that changes
+  without a signal takes `volatile: true`, and so does a whole Scene, to be
+  read every paint as before.
+- **`checkSignals`**, a Scene option for development, reports each
+  Controller that changes without a signal as a Canvas Issue.
+- **The Asset Resolver follows signals** under the Canvas Renderer too:
+  `resolveAsset` is called once for each image, not for every Sprite, every
+  paint.
+- **Solids are read once a Tick.** Every Controller with `blockedBySolid`
+  is checked against one list, made as the Tick starts. 76% less time in a
+  Tick with 200 of them. `scene.solidRectsThisTick()` gives that list.
+- **The DOM Renderer places Sprites with `translate`**, not `top` and
+  `left`, so moving one no longer lays the page out again.
+- **Where a Controller was created is only kept in development.** Creating
+  one is 63% faster in a production build. `traceCreation(true)` turns the
+  record back on.
+
+### Upgrading from 0.3
+
+Follow [Upgrading to 0.4](/upgrading-to-0.4): it has what to search a game
+for, how to find Controllers that change without a signal, and each fix. In
+short:
+
+- On the Canvas Renderer, run each Scene with `checkSignals: true` and fix
+  what it reports, or give the Scene `volatile: true` to keep 0.3's
+  behaviour.
+- On the DOM Renderer, stop reading or animating a Sprite's `top` and
+  `left`: it's placed with `translate`.
+
 ## 0.3.0
 
 Released 15 November 2026. **The Canvas Renderer.**

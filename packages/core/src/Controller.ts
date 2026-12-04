@@ -1,6 +1,6 @@
 import { type Accessor, type JSX, type Setter, createSignal } from 'solid-js'
 import type { Scene } from './Scene'
-import { recordCreation } from './canvasIssues'
+import { recordCreation, tracingCreation } from './canvasIssues'
 import {
 	type SolidRect,
 	blockBySolidsRectPlayer,
@@ -73,6 +73,11 @@ export interface Controller<CP extends ControllerBaseType> {
 	draw?: (painting: DrawPainting) => void
 	/** How far its Draw Hook paints past its box, side by side: see `drawReach`. */
 	drawReach?: Reach
+	/**
+	 * Whether the Canvas Renderer reads it afresh every paint: see
+	 * `ControllerProps.volatile`. Its Scene's `volatile` without one.
+	 */
+	volatile?: boolean
 }
 
 /** How far each side of a Sprite's box a Draw Hook paints past it. */
@@ -176,6 +181,14 @@ export interface ControllerProps<T extends ControllerBaseType> {
 	 * for painting: what it collides with is still its box.
 	 */
 	drawReach?: DrawReach
+	/**
+	 * Has the Canvas Renderer read this Controller afresh every paint, rather
+	 * than follow its signals: for one whose values change without a signal
+	 * changing, such as an `x` read from a plain object. Everything it
+	 * carries is read afresh with it. `false` has it followed in a Scene
+	 * that's `volatile`. Its Scene's `volatile` without one.
+	 */
+	volatile?: boolean
 }
 
 type ExtractControllerType<T> = T extends Controller<infer A> ? A : never
@@ -193,10 +206,6 @@ const joinClasses = (...classes: (string | undefined)[]) =>
 export function createController<CP extends ControllerBaseType>(
 	options: ControllerProps<CP>,
 ): Controller<CP> {
-	// Where it was created, for a Canvas Issue to say. Only the error is kept
-	// here: its stack is written out if the Controller turns out to have one,
-	// which costs far more than making it does.
-	const creation = new Error()
 	const [age, setAge] = createSignal<number>(0)
 	const onEnterFrame = options.onEnterFrame
 	const [childControllers, setChildControllers] = createSignal<AnyController[]>(
@@ -289,8 +298,12 @@ export function createController<CP extends ControllerBaseType>(
 	if (options.drawReach !== undefined) {
 		controller.drawReach = reachOf(options.drawReach)
 	}
+	if (options.volatile !== undefined) controller.volatile = options.volatile
 	setCarriers.set(controller, setCarrier)
-	recordCreation(controller, creation)
+	// Where it was created, for a Canvas Issue to say. Only the error is
+	// kept: its stack is written out if the Controller turns out to have an
+	// issue, which costs far more than making it does.
+	if (tracingCreation()) recordCreation(controller, new Error())
 	recordParts(controller, { options, data })
 
 	// One sprite for the controller's whole life, each of its values worked out
@@ -410,6 +423,8 @@ export function createConnectedController<
 	>['draw']
 	/** How far its Draw Hook paints past its box, as `createController`'s `drawReach`. */
 	drawReach?: DrawReach
+	/** Read afresh every paint, as `createController`'s `volatile`. */
+	volatile?: boolean
 	frame?: ($: ExtractControllerType<C>) => number
 	style?: ($: ExtractControllerType<C>) => JSX.CSSProperties
 	randomStartFrame?: boolean
@@ -456,5 +471,6 @@ export function createConnectedController<
 		onMount: options.onMount,
 		draw: options.draw,
 		drawReach: options.drawReach,
+		volatile: options.volatile,
 	})
 }

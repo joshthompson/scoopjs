@@ -45,7 +45,7 @@ Each Controller is one `<div>` with an inner `<div>`:
 
 ```html
 <div data-controller-id="player" data-controller-type="player"
-     class="..." style="position: absolute; top: ...; left: ...; ...">
+     class="..." style="position: absolute; top: 0px; left: 0px; translate: ...; ...">
   <div style="width: 100%; height: 100%; background-image: url(...); ...">
     <!-- children -->
   </div>
@@ -53,8 +53,9 @@ Each Controller is one `<div>` with an inner `<div>`:
 </div>
 ```
 
-- **The outer `<div>`** is the Sprite's box. Its `top` and `left` are its
-  `x` and `y`, less the camera, and it has `width`, `height`, `rotate` (from
+- **The outer `<div>`** is the Sprite's box. Its `translate` is its `x` and
+  `y`, less the camera, which the browser moves without laying the page
+  out again. It has `width`, `height`, `rotate` (from
   `rotation`), `transform: scale(xScale, yScale)` and `transform-origin`
   (from `origin`). It has `pointer-events: none`. Then the Controller's
   `style` and `class` are added.
@@ -75,6 +76,10 @@ styles, so it wins:
 - A `transform` takes the place of the engine's `scale(xScale, yScale)`,
   flips included.
 - A `transform-origin` takes the place of `origin`.
+- A `translate` of one or two lengths, in `px` or percentages of the
+  Sprite's size, is added to where the Sprite is. With any other
+  `translate`, or a `top` or `left`, the Sprite is placed with `top` and
+  `left` instead, and the style's own apply as CSS has them.
 - Anything else CSS has works: `clip-path`, `filter`, `mix-blend-mode`,
   `transition`, gradients.
 

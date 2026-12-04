@@ -82,6 +82,7 @@ export default defineConfig({
 				text: 'Project',
 				items: [
 					{ text: 'Versions', link: '/versions' },
+					{ text: 'Upgrading to 0.4', link: '/upgrading-to-0.4' },
 					{ text: 'Changelog', link: '/changelog' },
 					{
 						text: 'Decisions',

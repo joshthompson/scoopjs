@@ -9,7 +9,7 @@ import { childrenToDraw } from './children'
 import { partsOf } from './controllerParts'
 import { absent } from './cssValues'
 import { isTranslatedTransform } from './geometry'
-import { ownStyle } from './styleTranslator'
+import { type OwnStyle, ownStyle } from './styleTranslator'
 
 /** Something a Controller asks for that the Canvas Renderer can't draw. */
 export interface CanvasIssue {
@@ -41,6 +41,34 @@ export interface CanvasIssue {
 // The error each Controller was created with, kept as it came: its stack is
 // only worth writing out for the few that turn out to have an issue.
 const creations = new WeakMap<AnyController, Error>()
+
+function inDevelopment() {
+	// Vite, and so Vitest, says what it's building for. Its `MODE`, since
+	// ScoopJS's own build settles `DEV` before a game's can.
+	const mode = (import.meta as { env?: { MODE?: string } }).env?.MODE
+	if (typeof mode === 'string') return mode !== 'production'
+	const node = (globalThis as { process?: { env?: { NODE_ENV?: string } } })
+		.process?.env
+	return node ? node.NODE_ENV !== 'production' : false
+}
+
+let tracing = inDevelopment()
+
+/**
+ * Whether each Controller keeps where it was created, for a Canvas Issue's
+ * `createdAt` and `calledFrom`. On in development and off in a production
+ * build, where making the record is a third of the cost of creating a
+ * Controller. `traceCreation(true)` turns it on anywhere, for Controllers
+ * created from then on.
+ */
+export function traceCreation(on: boolean) {
+	tracing = on
+}
+
+/** Whether Controllers are keeping where they're created. */
+export function tracingCreation() {
+	return tracing
+}
 
 /**
  * Keeps `creation`, an error made as `createController` was called, to say
@@ -192,6 +220,33 @@ export function reportMissingImage(
 	)
 }
 
+/**
+ * Reports that `controller` is no longer drawn as it should be, found by the
+ * Scene's `checkSignals`: its `position` (where it is, its size, or how it's
+ * turned and scaled) or its `style` has changed without any signal it reads
+ * changing, so the Canvas Renderer hasn't followed it.
+ */
+export function reportUnfollowed(
+	scene: Scene,
+	controller: AnyController,
+	what: 'position' | 'style',
+) {
+	reportIssueOf(
+		scene,
+		controller,
+		`${what} changed without a signal`,
+		'make what it reads a signal, or read one that changes when it does, or give the Controller volatile: true',
+	)
+}
+
+/** The same, for what the Scene's Asset Resolver gives for an image. */
+export function reportUnfollowedAsset(scene: Scene) {
+	reportCanvasIssue(scene, {
+		feature: 'scene.resolveAsset changed without a signal',
+		fix: 'have resolveAsset read a signal that changes when its answer does, or give the Scene volatile: true',
+	})
+}
+
 /** Reports `feature` for `controller`'s type. */
 function reportIssueOf(
 	scene: Scene,
@@ -243,6 +298,7 @@ export function mountWithoutElement(scene: Scene, controller: AnyController) {
 export function reportControllerIssues(
 	scene: Scene,
 	controller: AnyController,
+	own: OwnStyle = ownStyle(controller),
 ) {
 	const sprite = controller.sprite()
 	// Read from what the Controller was made from, where there is that,
@@ -261,7 +317,6 @@ export function reportControllerIssues(
 	// can stay for the DOM Renderer.
 	const drawn = controller.draw !== undefined
 	const hasChildren = !drawn && childrenToDraw(scene, sprite) !== undefined
-	const own = ownStyle(controller)
 	// Nearly every Controller, every paint: nothing to report
 	if (!hasClass && !hasInnerStyle && !hasChildren && own.clean) return
 	const report = (feature: string, fix?: string) =>
