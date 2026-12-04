@@ -147,7 +147,28 @@ export function createFilterApplier(context: CanvasRenderingContext2D) {
 	// first.
 	const copies = new Map<string, LoadedImage>()
 
+	// What was last set on the context, so that nothing is set again to what
+	// it is already: most Sprites have no style, and telling the context so
+	// for each costs about half what drawing it does. Only good for as long
+	// as nothing else sets them, so it's forgotten as each paint starts.
+	let known = false
+	let alpha = 1
+	let filter = 'none'
+	let shadowColour = ''
+	let shadowX = 0
+	let shadowY = 0
+	let shadowBlur = 0
+
 	return {
+		/**
+		 * Forgets what's set on the context, so the next `apply` sets all of
+		 * it: for the start of a paint, since resizing a canvas resets its
+		 * context, and something else may have drawn on it since the last.
+		 */
+		forget() {
+			known = false
+		},
+
 		/**
 		 * Sets everything a Controller's style says on the context, and resets
 		 * what it doesn't say, so nothing is left from the last Controller.
@@ -157,27 +178,53 @@ export function createFilterApplier(context: CanvasRenderingContext2D) {
 		 * would be on the page whatever scales it.
 		 */
 		apply(style: EffectiveStyle, m: Matrix, density: number) {
-			context.globalAlpha = style.alpha
+			if (!known || alpha !== style.alpha) {
+				alpha = style.alpha
+				context.globalAlpha = alpha
+			}
 			if (native) {
-				context.filter = style.colours.length
+				const wanted = style.colours.length
 					? style.colours.map(cssFilter).join(' ')
 					: 'none'
+				if (!known || filter !== wanted) {
+					filter = wanted
+					context.filter = wanted
+				}
 			} else {
 				colours = style.colours.map(rounded)
 			}
 			// A canvas's shadow isn't moved by its transform, so it's put
 			// where the transform would have taken it, as a page's is.
 			const { shadow } = style
-			const { x = 0, y = 0, blur = 0 } = shadow ?? {}
-			context.shadowColor = shadow?.colour ?? 'rgba(0, 0, 0, 0)'
-			context.shadowOffsetX = density * (m.a * x + m.c * y)
-			context.shadowOffsetY = density * (m.b * x + m.d * y)
+			const x = shadow ? shadow.x : 0
+			const y = shadow ? shadow.y : 0
+			const blur = shadow ? shadow.blur : 0
+			const colour = shadow?.colour ?? 'rgba(0, 0, 0, 0)'
+			const offsetX = density * (m.a * x + m.c * y)
+			const offsetY = density * (m.b * x + m.d * y)
 			// Nor is its blur the same length. `drop-shadow`'s is the standard
 			// deviation of the blur, as an SVG feDropShadow's is, but a canvas
 			// blurs by half its `shadowBlur`, so it's given twice as much: the
 			// two then match pixel for pixel in Chrome.
-			context.shadowBlur =
+			const blurred =
 				2 * density * blur * Math.sqrt(Math.abs(m.a * m.d - m.b * m.c))
+			if (!known || shadowColour !== colour) {
+				shadowColour = colour
+				context.shadowColor = colour
+			}
+			if (!known || shadowX !== offsetX) {
+				shadowX = offsetX
+				context.shadowOffsetX = offsetX
+			}
+			if (!known || shadowY !== offsetY) {
+				shadowY = offsetY
+				context.shadowOffsetY = offsetY
+			}
+			if (!known || shadowBlur !== blurred) {
+				shadowBlur = blurred
+				context.shadowBlur = blurred
+			}
+			known = true
 		},
 
 		/**

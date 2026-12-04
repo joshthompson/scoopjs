@@ -6,9 +6,10 @@
 import type { AnyController } from './Controller'
 import type { Scene } from './Scene'
 import { childrenToDraw } from './children'
+import { partsOf } from './controllerParts'
 import { absent } from './cssValues'
 import { isTranslatedTransform } from './geometry'
-import { translateStyle } from './styleTranslator'
+import { ownStyle } from './styleTranslator'
 
 /** Something a Controller asks for that the Canvas Renderer can't draw. */
 export interface CanvasIssue {
@@ -37,19 +38,16 @@ export interface CanvasIssue {
 	fix?: string
 }
 
-// The stack each Controller was created with, kept as it came, since it's
-// only worth reading for the few that turn out to have an issue.
-const creations = new WeakMap<AnyController, string>()
+// The error each Controller was created with, kept as it came: its stack is
+// only worth writing out for the few that turn out to have an issue.
+const creations = new WeakMap<AnyController, Error>()
 
 /**
- * Keeps `stack`, the stack `createController` was called with, to say where
- * `controller` was created if it has a Canvas Issue.
+ * Keeps `creation`, an error made as `createController` was called, to say
+ * where `controller` was created if it has a Canvas Issue.
  */
-export function recordCreation(
-	controller: AnyController,
-	stack: string | undefined,
-) {
-	if (stack) creations.set(controller, stack)
+export function recordCreation(controller: AnyController, creation: Error) {
+	creations.set(controller, creation)
 }
 
 /**
@@ -79,7 +77,7 @@ function location(frame: string) {
  * That's one file whether ScoopJS is bundled or not.
  */
 function callers(controller: AnyController) {
-	const stack = creations.get(controller)
+	const stack = creations.get(controller)?.stack
 	if (!stack) return []
 	const frames = stack.split('\n').flatMap((frame) => location(frame) ?? [])
 	const own = frames[0]?.file
@@ -247,31 +245,43 @@ export function reportControllerIssues(
 	controller: AnyController,
 ) {
 	const sprite = controller.sprite()
+	// Read from what the Controller was made from, where there is that,
+	// rather than have its Sprite put each together to find nothing in it
+	const kept = partsOf(controller)
+	const hasClass = kept
+		? !!(kept.options.class || kept.data.class?.())
+		: !!sprite.class
+	const innerStyle = kept ? kept.data.inner?.style?.() : sprite.inner?.style
+	const hasInnerStyle =
+		innerStyle !== undefined &&
+		innerStyle !== null &&
+		Object.values(innerStyle).some((value) => !absent(value))
+	// A Draw Hook has taken over painting the Sprite, so what it looks like
+	// is up to the hook: only what's still to port is reported. The children
+	// can stay for the DOM Renderer.
+	const drawn = controller.draw !== undefined
+	const hasChildren = !drawn && childrenToDraw(scene, sprite) !== undefined
+	const own = ownStyle(controller)
+	// Nearly every Controller, every paint: nothing to report
+	if (!hasClass && !hasInnerStyle && !hasChildren && own.clean) return
 	const report = (feature: string, fix?: string) =>
 		reportIssueOf(scene, controller, feature, fix)
-	if (sprite.class) {
+	if (hasClass) {
 		report('class', 'move what the class does into style or a Draw Hook')
 	}
-	const inner = (sprite.inner?.style ?? {}) as Record<string, unknown>
-	if (Object.values(inner).some((value) => !absent(value))) {
+	if (hasInnerStyle) {
 		report(
 			'inner.style',
 			'move it into style, or paint the Frame your own way in a Draw Hook',
 		)
 	}
-	// A Draw Hook has taken over painting the Sprite, so what it looks like
-	// is up to the hook: only what's still to port is reported. The children
-	// can stay for the DOM Renderer.
-	const drawn = controller.draw !== undefined
-	if (!drawn && childrenToDraw(scene, sprite) !== undefined) {
-		report('children', drawHook)
-	}
-	const style = translateStyle(sprite.style)
+	if (hasChildren) report('children', drawHook)
+	const style = own.translated
 	if (!drawn) {
 		for (const key of style.untranslatable) {
 			report(`style.${key}`, styleFix(key))
 		}
-		const filter = String(sprite.style?.filter)
+		const filter = String(own.style.filter)
 		for (const name of style.unsupportedFilters) {
 			// Something that isn't a function at all is named as it's written
 			const written = filter.includes(`${name}(`) ? `${name}()` : name
@@ -282,8 +292,7 @@ export function reportControllerIssues(
 	// Draw Hook's context is set to already, so these are still reported
 	// with one.
 	for (const key of style.unreadable) {
-		const value = (sprite.style as Record<string, unknown>)[key]
-		report(`style.${key} ${String(value)}`, unreadableFixes[key])
+		report(`style.${key} ${String(own.style[key])}`, unreadableFixes[key])
 	}
 	for (const name of style.unsupportedTransforms) {
 		report(`style.transform ${name}()`, transformFix(name))

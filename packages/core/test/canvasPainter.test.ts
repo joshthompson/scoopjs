@@ -1467,4 +1467,192 @@ describe('the Canvas Renderer paints', () => {
 			expect(ctx.draws.map((d) => d.image)).toEqual(['shown.png'])
 		})
 	})
+
+	describe('by how things are now, whatever it kept from the last paint', () => {
+		/** Painted once already, then again after a Tick. */
+		function repaint(ctx: RecordingContext) {
+			ctx.reset()
+			vi.advanceTimersByTime(10)
+			frames.run()
+		}
+
+		/** A Sprite whose data has `style`, which a test can change. */
+		function styled(id: string, style: () => JSX.CSSProperties) {
+			return createController<ControllerBaseType>({
+				frames: [`${id}.png`],
+				init: () => ({
+					id,
+					type: id,
+					x: () => 0,
+					y: () => 0,
+					width: () => 10,
+					height: () => 10,
+					style,
+				}),
+			})
+		}
+
+		it('a style changed in place, rather than swapped for another', () => {
+			loadAll('ghost', 'cape')
+			const fading: JSX.CSSProperties = { opacity: 1 }
+			const worn: JSX.CSSProperties = { opacity: 1 }
+			const ghost = styled('ghost', () => fading)
+			// And one given in its options, for good
+			const cape = sprite('cape', { style: worn })
+			const { ctx } = paint([ghost, cape])
+			frames.run()
+			expect(ctx.draws.map((d) => d.state.globalAlpha)).toEqual([1, 1])
+			fading.opacity = 0.5
+			worn.opacity = 0.25
+			repaint(ctx)
+			expect(ctx.draws.map((d) => d.state.globalAlpha)).toEqual([0.5, 0.25])
+			// A key added, then taken away again
+			fading.visibility = 'hidden'
+			repaint(ctx)
+			expect(ctx.draws.map((d) => d.image)).toEqual(['cape.png'])
+			fading.visibility = undefined
+			repaint(ctx)
+			expect(ctx.draws.map((d) => d.image)).toEqual(['ghost.png', 'cape.png'])
+		})
+
+		it('a style made afresh every time it is asked for', () => {
+			loadAll('ghost')
+			let opacity = 1
+			let turn = 0
+			const ghost = styled('ghost', () => ({
+				opacity,
+				transform: `rotate(${turn}deg)`,
+			}))
+			const { ctx } = paint([ghost])
+			frames.run()
+			expect(ctx.draws[0].state.globalAlpha).toBe(1)
+			expect(rounded(ctx.draws[0].state.transform).b).toBe(0)
+			opacity = 0.5
+			turn = 90
+			repaint(ctx)
+			expect(ctx.draws[0].state.globalAlpha).toBe(0.5)
+			expect(rounded(ctx.draws[0].state.transform).b).toBe(1)
+			// The same again: nothing it kept gets in the way
+			repaint(ctx)
+			expect(ctx.draws[0].state.globalAlpha).toBe(0.5)
+			expect(rounded(ctx.draws[0].state.transform).b).toBe(1)
+		})
+
+		it("a style's percentages, of a Sprite that has changed size", () => {
+			loadAll('door')
+			const [width, setWidth] = createSignal(10)
+			const door = createController<ControllerBaseType>({
+				frames: ['door.png'],
+				style: { transform: 'translateX(50%)' },
+				init: () => ({
+					id: 'door',
+					type: 'door',
+					x: () => 0,
+					y: () => 0,
+					width,
+					height: () => 10,
+				}),
+			})
+			const { ctx } = paint([door])
+			frames.run()
+			expect(ctx.draws[0].state.transform.e).toBe(5)
+			setWidth(40)
+			repaint(ctx)
+			expect(ctx.draws[0].state.transform.e).toBe(20)
+		})
+
+		it('the draw order, once assetOrder or the Controllers have changed', () => {
+			loadAll('a', 'b', 'c')
+			const { scene, ctx } = paint([sprite('a'), sprite('b')], {
+				assetOrder: ['a', 'b'],
+			})
+			const order = () => ctx.draws.map((d) => d.image)
+			frames.run()
+			expect(order()).toEqual(['b.png', 'a.png'])
+			// The same again, from what it kept
+			repaint(ctx)
+			expect(order()).toEqual(['b.png', 'a.png'])
+			scene.options.assetOrder = ['b', 'a']
+			repaint(ctx)
+			expect(order()).toEqual(['a.png', 'b.png'])
+			// Changed in place, as well as swapped for another
+			scene.options.assetOrder.reverse()
+			repaint(ctx)
+			expect(order()).toEqual(['b.png', 'a.png'])
+			scene.addController(sprite('c'))
+			repaint(ctx)
+			expect(order()).toEqual(['b.png', 'a.png', 'c.png'])
+			scene.removeController('b')
+			repaint(ctx)
+			expect(order()).toEqual(['a.png', 'c.png'])
+		})
+
+		it('z-indexes that have changed since they were last in order', () => {
+			loadAll('a', 'b')
+			let lifted = false
+			const a = styled('a', () => (lifted ? { 'z-index': 1 } : {}))
+			const { ctx } = paint([a, sprite('b')])
+			frames.run()
+			expect(ctx.draws.map((d) => d.image)).toEqual(['a.png', 'b.png'])
+			lifted = true
+			repaint(ctx)
+			expect(ctx.draws.map((d) => d.image)).toEqual(['b.png', 'a.png'])
+			lifted = false
+			repaint(ctx)
+			expect(ctx.draws.map((d) => d.image)).toEqual(['a.png', 'b.png'])
+		})
+
+		it('a Controller a game has put together itself, from another', () => {
+			loadAll('ghost')
+			const fading: JSX.CSSProperties = { opacity: 0.5, 'z-index': 1 }
+			const made = styled('ghost', () => fading)
+			// A copy has the Sprite, but nothing the engine keeps on its own
+			const copy: AnyController = { ...made, id: 'copy' }
+			const { ctx } = paint([copy])
+			frames.run()
+			expect(ctx.draws.map((d) => d.state.globalAlpha)).toEqual([0.5])
+			fading.opacity = 0.25
+			repaint(ctx)
+			expect(ctx.draws.map((d) => d.state.globalAlpha)).toEqual([0.25])
+		})
+
+		it("the context's own state, set afresh for a paint, though only once in it", () => {
+			loadAll('a', 'b', 'ghost')
+			const { ctx } = paint([
+				sprite('a'),
+				sprite('b'),
+				sprite('ghost', { style: { opacity: 0.5 } }),
+			])
+			frames.run()
+			// Something else has drawn on the canvas since, and left it changed
+			const context = ctx as unknown as CanvasRenderingContext2D
+			context.globalAlpha = 0.1
+			context.filter = 'blur(2px)'
+			context.shadowColor = 'red'
+			context.shadowBlur = 4
+			context.imageSmoothingEnabled = false
+			repaint(ctx)
+			expect(
+				ctx.draws.map(({ state }) => [
+					state.globalAlpha,
+					state.filter,
+					state.shadowColor,
+					state.shadowBlur,
+					state.imageSmoothingEnabled,
+				]),
+			).toEqual([
+				[1, 'none', 'rgba(0, 0, 0, 0)', 0, true],
+				[1, 'none', 'rgba(0, 0, 0, 0)', 0, true],
+				[0.5, 'none', 'rgba(0, 0, 0, 0)', 0, true],
+			])
+			// Told what it already is once, not once a Sprite
+			const sets = (property: string) =>
+				ctx.calls.filter(
+					(call) => 'property' in call && call.property === property,
+				).length
+			expect(sets('filter')).toBe(1)
+			expect(sets('shadowColor')).toBe(1)
+			expect(sets('globalAlpha')).toBe(2)
+		})
+	})
 })

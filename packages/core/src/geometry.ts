@@ -1,5 +1,6 @@
 import type { AnyController, Reach } from './Controller'
 import { absent, angle, length } from './cssValues'
+import { ownStyle } from './styleTranslator'
 import type { Rect, Vector } from './types'
 
 /**
@@ -50,10 +51,6 @@ const skewing = (x: number, y: number): Matrix => ({
 })
 
 const scaling = (x: number, y: number): Matrix => ({ ...identity, a: x, d: y })
-
-function apply(m: Matrix, x: number, y: number) {
-	return { x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f }
-}
 
 /**
  * The `transform` functions a canvas draws: the `translate`, `scale`,
@@ -245,19 +242,82 @@ export function unreadablePlacement(
 }
 
 /**
- * How far parallax leaves a Controller from where its x and y say. With no
- * parallax (1) it moves with the scene. With less, the camera moves it less
- * than the rest, so against the scene it drifts along with the camera, by
- * `1 - parallax` of however far the camera has gone. Attached Controllers move
- * with whatever carries them, so their own parallax doesn't count.
+ * What a style says about where its Sprite is drawn, for a Sprite of one
+ * size: its `transform-origin`, `transform` and `translate`, each undefined
+ * where the style doesn't give one a canvas can read.
  */
-function parallaxOffset(controller: AnyController, parallax: number) {
-	const camera = controller.data.scene?.canvas.get()
-	if (!camera || parallax === 1) return { x: 0, y: 0 }
+export interface Placement {
+	width: number
+	height: number
+	origin: Vector | undefined
+	transform: Matrix | undefined
+	move: Vector | undefined
+}
+
+function readPlacement(
+	style: Record<string, unknown>,
+	width: number,
+	height: number,
+): Placement {
 	return {
-		x: camera.x() * (1 - parallax),
-		y: camera.y() * (1 - parallax),
+		width,
+		height,
+		origin:
+			typeof style['transform-origin'] === 'string'
+				? parseOrigin(style['transform-origin'], width, height)
+				: undefined,
+		transform:
+			typeof style.transform === 'string'
+				? parseTransform(style.transform, width, height).matrix
+				: undefined,
+		move:
+			typeof style.translate === 'string'
+				? parseTranslate(style.translate, width, height)
+				: undefined,
 	}
+}
+
+// The transform `spriteTransform` is putting together, one step at a time.
+// Kept here rather than in a matrix for each step, as there are six steps
+// for every Sprite, every paint.
+let a = 1
+let b = 0
+let c = 0
+let d = 1
+let e = 0
+let f = 0
+
+/** Starts it again as `translation(x, y)`. */
+function startAt(x: number, y: number) {
+	a = 1
+	b = 0
+	c = 0
+	d = 1
+	e = x
+	f = y
+}
+
+/** Moves it on by a step, exactly as `multiply` would. */
+function then(
+	na: number,
+	nb: number,
+	nc: number,
+	nd: number,
+	ne: number,
+	nf: number,
+) {
+	const a2 = a * na + c * nb
+	const b2 = b * na + d * nb
+	const c2 = a * nc + c * nd
+	const d2 = b * nc + d * nd
+	const e2 = a * ne + c * nf + e
+	const f2 = b * ne + d * nf + f
+	a = a2
+	b = b2
+	c = c2
+	d = d2
+	e = e2
+	f = f2
 }
 
 /**
@@ -271,33 +331,73 @@ export function spriteTransform(controller: AnyController): Matrix {
 	const sprite = controller.sprite()
 	const carrier = controller.carrier()
 	const { width, height } = sprite
-	const style = sprite.style ?? {}
+	// What its style says about where it goes, which few say anything about,
+	// and which is only read again when the style or the size changes
+	const own = ownStyle(controller)
+	let placement: Placement | undefined
+	if (!own.unplaced) {
+		placement = own.placement
+		if (
+			!placement ||
+			placement.width !== width ||
+			placement.height !== height
+		) {
+			placement = readPlacement(own.style, width, height)
+			own.placement = placement
+		}
+	}
 	// The DOM Sprite turns about its `origin`, or its middle without one,
 	// unless its style says otherwise.
-	const origin = (typeof style['transform-origin'] === 'string' &&
-		parseOrigin(style['transform-origin'], width, height)) ||
+	const origin = placement?.origin ||
 		sprite.origin || { x: width / 2, y: height / 2 }
 	// The DOM Sprite flips and scales with `transform`, so a `transform` in
 	// its style takes the place of those, just as it does on the page.
-	const transform =
-		typeof style.transform === 'string'
-			? parseTransform(style.transform, width, height).matrix
-			: scaling(sprite.xScale ?? 1, sprite.yScale ?? 1)
+	const transform = placement?.transform
+	const xScale = transform ? 1 : (sprite.xScale ?? 1)
+	const yScale = transform ? 1 : (sprite.yScale ?? 1)
 	// The separate `translate` property moves it on the screen, outside its
 	// rotation, as CSS has it.
-	const move = (typeof style.translate === 'string' &&
-		parseTranslate(style.translate, width, height)) || { x: 0, y: 0 }
-	const shift = carrier
-		? { x: 0, y: 0 }
-		: parallaxOffset(controller, sprite.parallax ?? 1)
-	const local = [
-		translation(sprite.x + shift.x, sprite.y + shift.y),
-		translation(move.x, move.y),
-		translation(origin.x, origin.y),
-		rotation(sprite.rotation ?? 0),
-		transform,
-		translation(-origin.x, -origin.y),
-	].reduce(multiply)
+	const move = placement?.move
+	// How far parallax leaves it from where its x and y say. With no parallax
+	// (1) it moves with the scene. With less, the camera moves it less than
+	// the rest, so against the scene it drifts along with the camera, by
+	// `1 - parallax` of however far the camera has gone. Attached Controllers
+	// move with whatever carries them, so their own parallax doesn't count.
+	let shiftX = 0
+	let shiftY = 0
+	if (!carrier) {
+		const parallax = sprite.parallax ?? 1
+		const camera = controller.data.scene?.canvas.get()
+		if (camera && parallax !== 1) {
+			shiftX = camera.x() * (1 - parallax)
+			shiftY = camera.y() * (1 - parallax)
+		}
+	}
+	// Most aren't turned, and the cosine of nothing is 1 and its sine itself
+	const degrees = sprite.rotation ?? 0
+	const cos = degrees === 0 ? 1 : Math.cos(radians(degrees))
+	const sin = degrees === 0 ? radians(degrees) : Math.sin(radians(degrees))
+	// Each step as a matrix of its own would be, multiplied in turn: moved to
+	// where it is, then by `translate`, then turned and scaled about its
+	// origin.
+	startAt(sprite.x + shiftX, sprite.y + shiftY)
+	then(1, 0, 0, 1, move ? move.x : 0, move ? move.y : 0)
+	then(1, 0, 0, 1, origin.x, origin.y)
+	then(cos, sin, -sin, cos, 0, 0)
+	if (transform) {
+		then(
+			transform.a,
+			transform.b,
+			transform.c,
+			transform.d,
+			transform.e,
+			transform.f,
+		)
+	} else {
+		then(xScale, 0, 0, yScale, 0, 0)
+	}
+	then(1, 0, 0, 1, -origin.x, -origin.y)
+	const local: Matrix = { a, b, c, d, e, f }
 	return carrier ? multiply(spriteTransform(carrier), local) : local
 }
 
@@ -316,21 +416,27 @@ export function boxAround(
 	m: Matrix,
 	width: number,
 	height: number,
-	reach: Reach = { left: 0, top: 0, right: 0, bottom: 0 },
+	reach?: Reach,
 ): Rect {
-	const left = -reach.left
-	const top = -reach.top
-	const right = width + reach.right
-	const bottom = height + reach.bottom
-	const corners = [
-		apply(m, left, top),
-		apply(m, right, top),
-		apply(m, left, bottom),
-		apply(m, right, bottom),
-	]
-	const xs = corners.map((p) => p.x)
-	const ys = corners.map((p) => p.y)
-	const x = Math.min(...xs)
-	const y = Math.min(...ys)
-	return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y }
+	const left = reach ? -reach.left : -0
+	const top = reach ? -reach.top : -0
+	const right = width + (reach ? reach.right : 0)
+	const bottom = height + (reach ? reach.bottom : 0)
+	// Its four corners, moved
+	const x1 = m.a * left + m.c * top + m.e
+	const y1 = m.b * left + m.d * top + m.f
+	const x2 = m.a * right + m.c * top + m.e
+	const y2 = m.b * right + m.d * top + m.f
+	const x3 = m.a * left + m.c * bottom + m.e
+	const y3 = m.b * left + m.d * bottom + m.f
+	const x4 = m.a * right + m.c * bottom + m.e
+	const y4 = m.b * right + m.d * bottom + m.f
+	const x = Math.min(x1, x2, x3, x4)
+	const y = Math.min(y1, y2, y3, y4)
+	return {
+		x,
+		y,
+		width: Math.max(x1, x2, x3, x4) - x,
+		height: Math.max(y1, y2, y3, y4) - y,
+	}
 }

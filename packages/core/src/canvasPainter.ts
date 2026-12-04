@@ -13,9 +13,10 @@ import {
 	reportMissingImage,
 	reportSceneIssues,
 } from './canvasIssues'
+import { partsOf } from './controllerParts'
 import { drawOrder } from './drawOrder'
 import { createFilterApplier } from './filterApplier'
-import { type ParsedFrame, parseFrame } from './frames'
+import { type ParsedFrame, parsedFrame } from './frames'
 import { boxAround, spriteTransform } from './geometry'
 import { effectiveStyle } from './styleTranslator'
 import type { Rect } from './types'
@@ -180,7 +181,7 @@ export function createCanvasPainter(options: CanvasPainterOptions) {
 		const sprite = controller.sprite()
 		const written = sprite.frames[controller.currentFrame()]
 		if (written === undefined) return
-		const frame = parseFrame(written)
+		const frame = parsedFrame(written)
 		const resolved = scene.resolveAsset(frame.url)
 		const original = image(resolved, controller)
 		if (!original) return
@@ -188,12 +189,18 @@ export function createCanvasPainter(options: CanvasPainterOptions) {
 		const loaded = filters?.image(resolved, original) ?? original
 		// `inner.rotation` turns only the Frame, not the box or the parts
 		// attached to it, about `inner.origin` or the middle, as the DOM
-		// Sprite's inner element does.
-		const { rotation, origin } = sprite.inner ?? {}
+		// Sprite's inner element does. Read from what the Controller was made
+		// from, where there is that: few have one, and its Sprite's `inner`
+		// puts all of it together to say so.
+		const kept = partsOf(controller)
+		const rotation = kept
+			? kept.data.inner?.rotation?.()
+			: sprite.inner?.rotation
 		if (!rotation) {
 			paintFrame(context, loaded, frame, sprite.width, sprite.height)
 			return
 		}
+		const origin = kept ? kept.data.inner?.origin?.() : sprite.inner?.origin
 		const { x, y } = origin ?? { x: sprite.width / 2, y: sprite.height / 2 }
 		context.save()
 		context.translate(x, y)
@@ -342,6 +349,9 @@ export function createCanvasPainter(options: CanvasPainterOptions) {
 		}
 	}
 
+	// Whether image smoothing is on, as last set in this paint
+	let smoothing: boolean | undefined
+
 	const paint = () => {
 		if (!ctx) return
 		watchTransforms()
@@ -355,6 +365,9 @@ export function createCanvasPainter(options: CanvasPainterOptions) {
 		}
 		ctx.setTransform(1, 0, 0, 1, 0, 0)
 		ctx.clearRect(0, 0, canvas.width, canvas.height)
+		// Whatever was set on the context last paint may not be now
+		filters?.forget()
+		smoothing = undefined
 		const pixelated = !!options.pixelated?.()
 		for (const controller of drawOrder(scene)) {
 			paintController(ctx, controller, cameraRect, pixelated)
@@ -416,10 +429,13 @@ export function createCanvasPainter(options: CanvasPainterOptions) {
 			y,
 		)
 		filters?.apply(style, m, density)
-		// Set for every Sprite, so one's `image-rendering` isn't left for the
-		// next, and since resizing a canvas resets it. A Draw Hook paints
-		// with it too.
-		context.imageSmoothingEnabled = smoothed
+		// Set for every Sprite that changes it, so one's `image-rendering`
+		// isn't left for the next, and for the first of every paint, since
+		// resizing a canvas resets it. A Draw Hook paints with it too.
+		if (smoothing !== smoothed) {
+			smoothing = smoothed
+			context.imageSmoothingEnabled = smoothed
+		}
 		paintSprite(context, controller)
 	}
 
@@ -549,12 +565,37 @@ export function createCanvasPainter(options: CanvasPainterOptions) {
 			mounted = present
 		})
 		// A Frame stepping, which on the `'display'` frame clock happens
-		// between Ticks, and Controllers coming and going
+		// between Ticks, and Controllers coming and going. Each Controller's
+		// Frame is watched on its own, so one stepping is only that one read
+		// again, not every Controller in the Scene.
+		const watched = new Map<AnyController, () => void>()
 		createEffect(() => {
-			for (const controller of scene.getAllControllers()) {
-				controller.currentFrame()
-			}
+			const present = new Set(scene.getAllControllers())
+			untrack(() => {
+				for (const [controller, unwatch] of watched) {
+					if (present.has(controller)) continue
+					unwatch()
+					watched.delete(controller)
+				}
+				for (const controller of present) {
+					if (watched.has(controller)) continue
+					watched.set(
+						controller,
+						createRoot((unwatch) => {
+							createEffect(() => {
+								controller.currentFrame()
+								invalidate()
+							})
+							return unwatch
+						}),
+					)
+				}
+			})
 			invalidate()
+		})
+		onCleanup(() => {
+			for (const unwatch of watched.values()) unwatch()
+			watched.clear()
 		})
 		return dispose
 	})

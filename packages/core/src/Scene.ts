@@ -28,8 +28,12 @@ export type SceneComponent<T extends {} = any> = Component<
  * Every Controller attached to `carrier`, however deep: a hand on an arm on
  * a runner is the runner's part too. Each straight after what carries it.
  */
-function partsOf(carrier: AnyController): AnyController[] {
-	return carrier.childControllers().flatMap((part) => [part, ...partsOf(part)])
+function partsOf(carrier: AnyController, into: AnyController[] = []) {
+	for (const part of carrier.childControllers()) {
+		into.push(part)
+		partsOf(part, into)
+	}
+	return into
 }
 
 export interface SceneOptions {
@@ -122,8 +126,10 @@ export class Scene<C extends AnyController = AnyController> {
 		const lookup = createRoot((dispose) => ({
 			dispose,
 			memo: createMemo(() => {
-				const top = this.controllers.get().map(({ controller }) => controller)
-				const all = [...top, ...top.flatMap(partsOf)]
+				const all = this.controllers.get().map(({ controller }) => controller)
+				// Every top one first, then each one's parts
+				const tops = all.length
+				for (let i = 0; i < tops; i++) partsOf(all[i], all)
 				const byId = new Map<string, AnyController>()
 				const byType = new Map<string, AnyController[]>()
 				for (const controller of all) {
@@ -158,8 +164,10 @@ export class Scene<C extends AnyController = AnyController> {
 					// Frame in the same update as it moves. Paused, they don't move
 					// on, but still jump to a `frame` a game sets.
 					if (this.options.frameClock !== 'display') {
+						// The same step for every one of them
+						const step = { elapsed: this.frameRate, paused }
 						for (const { controller } of this.controllers.get()) {
-							controller.stepFrame({ elapsed: this.frameRate, paused })
+							controller.stepFrame(step)
 						}
 					}
 					for (const ticker of this.tickers) ticker()
@@ -175,8 +183,9 @@ export class Scene<C extends AnyController = AnyController> {
 				if (this.visible.get()) {
 					const paused = !this.isActive()
 					batch(() => {
+						const step = { now, paused }
 						for (const { controller } of this.controllers.get()) {
-							controller.stepFrame({ now, paused })
+							controller.stepFrame(step)
 						}
 					})
 				}
@@ -259,27 +268,29 @@ export class Scene<C extends AnyController = AnyController> {
 	}
 
 	getSolidControllerRects(): Rect[] {
-		return this.controllers
-			.get()
-			.filter((c) => c.controller.solid && c.controller.sprite())
-			.map((c) => {
-				const solid = c.controller.solid as Accessor<Rect> | Rect | true
-				if (solid === true) {
-					return {
-						x: c.controller.data.x(),
-						y: c.controller.data.y(),
-						width: c.controller.data.width(),
-						height: c.controller.data.height(),
-					}
-				}
-				const rect = typeof solid === 'function' ? solid() : solid
-				return {
-					x: c.controller.data.x() + rect.x,
-					y: c.controller.data.y() + rect.y,
-					width: rect.width,
-					height: rect.height,
-				}
+		// One pass, as every Controller that solids block asks every Tick
+		const rects: Rect[] = []
+		for (const { controller } of this.controllers.get()) {
+			if (!(controller.solid && controller.sprite())) continue
+			const solid = controller.solid as Accessor<Rect> | Rect | true
+			if (solid === true) {
+				rects.push({
+					x: controller.data.x(),
+					y: controller.data.y(),
+					width: controller.data.width(),
+					height: controller.data.height(),
+				})
+				continue
+			}
+			const rect = typeof solid === 'function' ? solid() : solid
+			rects.push({
+				x: controller.data.x() + rect.x,
+				y: controller.data.y() + rect.y,
+				width: rect.width,
+				height: rect.height,
 			})
+		}
+		return rects
 	}
 
 	isActive() {

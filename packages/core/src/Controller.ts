@@ -7,6 +7,7 @@ import {
 	isOverlapping,
 } from './collision'
 import type { Sprite } from './components/Sprite'
+import { recordParts } from './controllerParts'
 import { type FrameStep, createFrameStepper, frameInterval } from './frames'
 import { drawnBox } from './geometry'
 import type { Vector } from './types'
@@ -192,9 +193,10 @@ const joinClasses = (...classes: (string | undefined)[]) =>
 export function createController<CP extends ControllerBaseType>(
 	options: ControllerProps<CP>,
 ): Controller<CP> {
-	// Where it was created, for a Canvas Issue to say. Only kept as a string
-	// here, and read only if the Controller turns out to have one.
-	const creation = new Error().stack
+	// Where it was created, for a Canvas Issue to say. Only the error is kept
+	// here: its stack is written out if the Controller turns out to have one,
+	// which costs far more than making it does.
+	const creation = new Error()
 	const [age, setAge] = createSignal<number>(0)
 	const onEnterFrame = options.onEnterFrame
 	const [childControllers, setChildControllers] = createSignal<AnyController[]>(
@@ -215,7 +217,8 @@ export function createController<CP extends ControllerBaseType>(
 	})
 	const stepFrame = (step: FrameStep) => {
 		stepOwnFrame(step)
-		for (const part of childControllers()) part.stepFrame(step)
+		const parts = childControllers()
+		for (let i = 0; i < parts.length; i++) parts[i].stepFrame(step)
 	}
 	const destroy = () => {}
 	const setGame = (scene: Scene) => {
@@ -243,25 +246,26 @@ export function createController<CP extends ControllerBaseType>(
 		frames: options.frames,
 		solid: options.solid ?? false,
 		onEnterFrame: ($scene) => {
-			const prevX = data.x()
-			const prevY = data.y()
+			// Where it was, only for one that solids block
+			const blocked = options.blockedBySolid
+			const prevX = blocked ? data.x() : 0
+			const prevY = blocked ? data.y() : 0
 
-			onEnterFrame?.({
-				$: data,
-				$scene,
-				$age: age(),
-				$currentFrame: currentFrame(),
-				$controller: controller,
-			})
-
-			if (options.blockedBySolid) {
-				blockBySolidsRectPlayer(data, prevX, prevY)
+			if (onEnterFrame) {
+				onEnterFrame({
+					$: data,
+					$scene,
+					$age: age(),
+					$currentFrame: currentFrame(),
+					$controller: controller,
+				})
 			}
+
+			if (blocked) blockBySolidsRectPlayer(data, prevX, prevY)
 			setAge(age() + 1)
 
-			for (const part of childControllers()) {
-				part.onEnterFrame($scene)
-			}
+			const parts = childControllers()
+			for (let i = 0; i < parts.length; i++) parts[i].onEnterFrame($scene)
 		},
 		destroy,
 		hitTest,
@@ -287,6 +291,7 @@ export function createController<CP extends ControllerBaseType>(
 	}
 	setCarriers.set(controller, setCarrier)
 	recordCreation(controller, creation)
+	recordParts(controller, { options, data })
 
 	// One sprite for the controller's whole life, each of its values worked out
 	// when it's read. A sprite then only redoes the parts that read whatever
