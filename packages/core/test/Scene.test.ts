@@ -141,6 +141,92 @@ describe('Scene', () => {
 		plain.destroy()
 		dressed.destroy()
 	})
+
+	describe('blocks Controllers by where its solids were as the Tick started', () => {
+		/** Something solid, counting each time it's asked where. */
+		function wall(id: string, at: number, onEnterFrame?: () => void) {
+			let asked = 0
+			const [x, setX] = createSignal(at)
+			const controller = createController<ControllerBaseType>({
+				solid: () => {
+					asked++
+					return { x: 0, y: 0, width: 10, height: 10 }
+				},
+				init: () => ({
+					id,
+					type: 'wall',
+					x,
+					y: () => 0,
+					setX,
+					width: () => 10,
+					height: () => 10,
+				}),
+				onEnterFrame,
+			})
+			return { controller, asked: () => asked, setX }
+		}
+
+		function runner(id: string, y = 0) {
+			return createController<ControllerBaseType>({
+				blockedBySolid: true,
+				init: () => {
+					const [x, setX] = createSignal(0)
+					const [yNow, setY] = createSignal(y)
+					return {
+						id,
+						type: 'runner',
+						x,
+						y: yNow,
+						setX,
+						setY,
+						width: () => 10,
+						height: () => 10,
+					}
+				},
+				onEnterFrame: ({ $ }) => $.setX?.($.x() + 1),
+			})
+		}
+
+		it('asking each solid once a Tick, however many Controllers it blocks', async () => {
+			const { controller, asked } = wall('wall', 50)
+			const s = await scene(
+				controller as never,
+				runner('a') as never,
+				runner('b', 20) as never,
+				runner('c', 40) as never,
+			)
+			vi.advanceTimersByTime(10)
+			const first = asked()
+			vi.advanceTimersByTime(30)
+			expect(asked() - first).toBe(3)
+			s.destroy()
+		})
+
+		it('not where one has moved to since, earlier in the same Tick', async () => {
+			// The wall jumps into the runner's way on the third Tick, before
+			// the runner's turn: the runner still moves as if it hadn't.
+			let ticks = 0
+			const a = runner('a')
+			const { controller, setX } = wall('wall', 500, () => {
+				if (++ticks === 3) setX(12.5)
+			})
+			const s = await scene(controller as never, a as never)
+			vi.advanceTimersByTime(30)
+			expect(a.data.x()).toBe(3)
+			s.destroy()
+		})
+
+		it('and as they are now from getSolidControllerRects()', async () => {
+			const { controller, setX } = wall('wall', 50)
+			const s = await scene(controller as never)
+			setX(70)
+			expect(s.getSolidControllerRects()).toEqual([
+				{ x: 70, y: 0, width: 10, height: 10 },
+			])
+			expect(s.solidRectsThisTick()).toEqual(s.getSolidControllerRects())
+			s.destroy()
+		})
+	})
 })
 
 describe('hitTest', () => {

@@ -51,6 +51,10 @@ _Avoid_: Render function, render callback, filter
 Something a Controller asks for that the Canvas Renderer can't draw, such as children or a clip path, reported rather than drawn.
 _Avoid_: Incompatibility, warning
 
+**Volatile**:
+Of a Controller or a Scene: read afresh by the Canvas Renderer every paint, rather than when a signal it read changes.
+_Avoid_: Dirty, dynamic, untracked
+
 **Pointer Pick**:
 Finding which Controllers a point on the screen lands on, by where they're drawn, topmost first.
 _Avoid_: Hit test (that's two Controllers overlapping)

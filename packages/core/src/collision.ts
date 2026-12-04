@@ -34,7 +34,7 @@ export function blockBySolids(
 	const y = data.y()
 	if (x === prevX && y === prevY) return
 
-	const rects = data.scene?.getSolidControllerRects() ?? []
+	const rects = data.scene?.solidRectsThisTick() ?? []
 
 	const dx = x - prevX
 	const dy = y - prevY
@@ -116,7 +116,7 @@ export function blockBySolidsRectPlayer(
 
 	if (player.x === prevX && player.y === prevY) return
 
-	const rects = data.scene?.getSolidControllerRects() ?? []
+	const rects = data.scene?.solidRectsThisTick() ?? []
 	const dx = player.x - prevX
 	const dy = player.y - prevY
 

@@ -76,6 +76,23 @@ export interface SceneOptions {
 	 */
 	frameClock?: 'tick' | 'display'
 	/**
+	 * Has the Canvas Renderer read every Controller afresh every paint, and
+	 * ask the Asset Resolver for every image every paint, rather than follow
+	 * their signals: for a game whose Controllers' values change without a
+	 * signal changing. It costs every paint the whole Scene. A Controller's
+	 * own `volatile` says otherwise for that one. The DOM Renderer only ever
+	 * follows signals. Off by default.
+	 */
+	volatile?: boolean
+	/**
+	 * For finding what should be volatile: has the Canvas Renderer check, as
+	 * it paints, that what it's following is still how each Controller is,
+	 * and report one that's changed without a signal as a Canvas Issue. It
+	 * reads every Controller every paint to do it, so it's for development,
+	 * not for shipping a game with. Off by default.
+	 */
+	checkSignals?: boolean
+	/**
 	 * For benchmarking only: draws no Sprite's `children`, under either
 	 * Renderer, and the Canvas Renderer doesn't report them. The two Renderers
 	 * then draw the same Frames and nothing else, so comparing them compares
@@ -156,8 +173,21 @@ export class Scene<C extends AnyController = AnyController> {
 				batch(() => {
 					const paused = !this.isActive()
 					if (!paused) {
-						for (const { controller } of this.controllers.get()) {
-							controller.onEnterFrame(this)
+						// Where the solids are as the Tick starts, for every
+						// Controller they block: read once, and only while
+						// something asks.
+						this.inTick = true
+						this.tickSolids = this.solidsAsked
+							? this.getSolidControllerRects()
+							: undefined
+						this.solidsAsked = false
+						try {
+							for (const { controller } of this.controllers.get()) {
+								controller.onEnterFrame(this)
+							}
+						} finally {
+							this.inTick = false
+							this.tickSolids = undefined
 						}
 					}
 					// Frames step after everything's moved, so a Sprite changes
@@ -267,8 +297,25 @@ export class Scene<C extends AnyController = AnyController> {
 		return canvasIssuesOf(this)
 	}
 
+	private inTick = false
+	private solidsAsked = false
+	private tickSolids: Rect[] | undefined
+
+	/**
+	 * The solid boxes that block Controllers this Tick: where the solids were
+	 * as the Tick started, the same list for every Controller that asks, so
+	 * don't change it. One that asks first in a Tick gets them as they are
+	 * then. Outside a Tick it's `getSolidControllerRects()`, as they are now.
+	 */
+	solidRectsThisTick(): Rect[] {
+		if (!this.inTick) return this.getSolidControllerRects()
+		this.solidsAsked = true
+		this.tickSolids ??= this.getSolidControllerRects()
+		return this.tickSolids
+	}
+
+	/** The solid boxes of the Scene's Controllers, as they are now. */
 	getSolidControllerRects(): Rect[] {
-		// One pass, as every Controller that solids block asks every Tick
 		const rects: Rect[] = []
 		for (const { controller } of this.controllers.get()) {
 			if (!(controller.solid && controller.sprite())) continue

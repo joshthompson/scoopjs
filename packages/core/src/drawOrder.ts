@@ -89,9 +89,13 @@ function inAssetOrder(scene: Scene): AnyController[] {
 
 /**
  * Every Controller in a Scene, in the order they're drawn: the first at the
- * bottom, the last on top.
+ * bottom, the last on top. By each one's `z-index` as it is now, unless
+ * `zIndex` gives it some other way.
  */
-export function drawOrder(scene: Scene): AnyController[] {
+export function drawOrder(
+	scene: Scene,
+	zIndex: (controller: AnyController) => number = zIndexOf,
+): AnyController[] {
 	const ordered: AnyController[] = []
 	// Each Attached Controller straight after its carrier, in the order they
 	// were attached, as they're nested inside it on the page. A carrier's
@@ -105,7 +109,8 @@ export function drawOrder(scene: Scene): AnyController[] {
 			ordered.push(carrier)
 			return
 		}
-		const level = [{ controller: carrier, z: 0 }, ...parts.map(withZIndex)]
+		const level = [{ controller: carrier, z: 0 }]
+		for (const part of parts) level.push({ controller: part, z: zIndex(part) })
 		for (const { controller } of level.sort(byZIndex)) {
 			if (controller === carrier) ordered.push(carrier)
 			else add(controller)
@@ -117,7 +122,7 @@ export function drawOrder(scene: Scene): AnyController[] {
 	const zIndexes: number[] = new Array(top.length)
 	let inOrder = true
 	for (let i = 0; i < top.length; i++) {
-		const z = zIndexOf(top[i])
+		const z = zIndex(top[i])
 		zIndexes[i] = z
 		if (i > 0 && z < zIndexes[i - 1]) inOrder = false
 	}
@@ -132,14 +137,9 @@ export function drawOrder(scene: Scene): AnyController[] {
 	return ordered
 }
 
-/** A Controller's style's `z-index`. */
-const zIndexOf = (controller: AnyController) =>
+/** A Controller's style's `z-index`, as it is now. */
+export const zIndexOf = (controller: AnyController) =>
 	ownStyle(controller).translated.zIndex
-
-/** A Controller with its style's `z-index`. */
-function withZIndex(controller: AnyController) {
-	return { controller, z: zIndexOf(controller) }
-}
 
 /** Lowest `z-index` first. Sorting is stable, so ties stay in order. */
 const byZIndex = (a: { z: number }, b: { z: number }) => a.z - b.z

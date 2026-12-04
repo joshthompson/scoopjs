@@ -40,6 +40,8 @@ images, and starts its timer.
 | `cameraLayer` | `boolean` | DOM Renderer only: moves one layer by the camera, not every Sprite. See [DOM Renderer](/renderers/dom-renderer#cameralayer). |
 | `standbyFrames` | `boolean` | DOM Renderer only: keeps every image a Sprite switches between painted. See [DOM Renderer](/renderers/dom-renderer#standbyframes). |
 | `skipChildren` | `boolean` | For benchmarking only: neither Renderer draws any Sprite's `children`. Don't ship a game with it on. |
+| `volatile` | `boolean` | Canvas Renderer only: reads every Controller afresh every paint, not when its signals change. See [Canvas Renderer](/renderers/canvas-renderer#following-signals). |
+| `checkSignals` | `boolean` | Canvas Renderer only, for development: reports each Controller that changes without a signal as a [Canvas Issue](/renderers/canvas-issues). Roughly doubles what a paint costs. |
 
 ## Ticks and the frame rate
 

@@ -196,6 +196,67 @@ doesn't reshuffle a game's layers:
 
 More in [Draw order](/guide/sprites-and-frames#draw-order).
 
+The order is kept from one paint to the next, until a `z-index` changes, a
+Controller comes or goes, or one is attached. Changing
+`scene.options.assetOrder` in place afterwards isn't picked up, except in a
+volatile Scene.
+
+## Following signals
+
+The Canvas Renderer keeps what it works out for each Controller: where its
+Sprite is drawn, its translated `style`, and its place in the draw order.
+It reads a Controller again only when a signal that went into those
+changes, as the DOM Renderer's Sprites do. A paint then costs what's on the
+screen and what has changed, not every Controller in the Scene.
+
+So a Controller's `x`, `y`, `width`, `height`, `rotation`, `xScale`,
+`yScale`, `origin`, `parallax` and `style` have to come from signals, or
+from functions that read signals. A value that changes without one isn't
+seen:
+
+```ts
+// Not seen: nothing announces that `state.x` changed
+x: () => state.x
+
+// Seen
+const [x, setX] = createSignal(0)
+```
+
+Draw Hooks aren't kept. A Draw Hook runs every paint, and reads whatever it
+likes.
+
+### `volatile`
+
+A Controller made with `volatile: true` is read afresh every paint instead,
+along with everything attached to it. Use it for one whose values come from
+something that isn't a signal, such as a physics engine's own objects:
+
+```ts
+createController({
+	volatile: true,
+	init: () => ({ id, type: 'crate', x: () => body.position.x, /* ... */ }),
+})
+```
+
+`volatile: true` on the Scene does the same for every Controller in it, and
+works the draw order out every paint. A Controller's own `volatile: false`
+then opts it back in to following signals.
+
+A Controller whose signals change every paint is cheaper read afresh than
+followed. The Canvas Renderer notices, and stops following it for a while,
+so there's no need to mark those.
+
+### `checkSignals`
+
+With the Scene's `checkSignals` on, every paint also reads each followed
+Controller afresh and compares. One that has changed without a signal is a
+[Canvas Issue](/renderers/canvas-issues#what-s-reported), with where it was
+created. It roughly doubles what a paint costs: keep it for development.
+
+```ts
+new Scene('race', { /* ... */ checkSignals: import.meta.env.DEV })
+```
+
 ## Culling
 
 A Controller whose box is outside what the camera sees isn't painted, and
@@ -228,6 +289,9 @@ changed since the last:
 
 A Scene where nothing changes isn't painted at all, which saves a phone's
 battery.
+
+The Scene's `resolveAsset` is called once for each image, and again when a
+signal it read changes. A volatile Scene's is called every paint.
 
 A Draw Hook's signals aren't watched. If something a Draw Hook reads
 changes while the Scene is paused, and nothing above happens, the canvas

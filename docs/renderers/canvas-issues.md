@@ -72,7 +72,7 @@ Each record is a `CanvasIssue`:
 | `type` | The type of Controller that asks for it. Missing for the Scene's own. |
 | `id` | One Controller of that type that asks for it. |
 | `url` | The image that failed to load, for an `image` issue. |
-| `createdAt` | Where that Controller was created, as `file:line`. |
+| `createdAt` | Where that Controller was created, as `file:line`. In development only, unless `traceCreation(true)` is called first. |
 | `calledFrom` | What called the code at `createdAt`, nearest first, up to three. |
 | `fix` | How to fix it, where there's a way. |
 
@@ -120,6 +120,9 @@ playing through every level, to the end.
 | `$ref` | Its `onMount` read `$ref`, which has no element under the Canvas Renderer. |
 | `image` | One of its images failed to load. Once per type, however many fail. |
 | `scene.cameraLayer`, `scene.standbyFrames` | The Scene has these DOM-only options on. Reported as soon as the Canvas Renderer is mounted. |
+| `position changed without a signal` | With the Scene's `checkSignals` on: where the Sprite is drawn changed, and no signal it read said so. |
+| `style changed without a signal` | With `checkSignals` on: its `style` changed, and no signal said so. |
+| `scene.resolveAsset changed without a signal` | With `checkSignals` on: the Scene's `resolveAsset` gave a different image for the same URL, and no signal said so. |
 
 What isn't reported:
 
@@ -158,6 +161,8 @@ ones:
 | `style.scale` | Use the Controller's `xScale` and `yScale`. |
 | `style.top`, `style.left` | Move it with the Controller's `x` and `y`. |
 | `style.width`, `style.height` | Size it with the Controller's `width` and `height`. |
+| `position changed without a signal`, `style changed without a signal` | Read the value from a signal, or give the Controller `volatile: true`. See [Following signals](/renderers/canvas-renderer#following-signals). |
+| `scene.resolveAsset changed without a signal` | Keep what `resolveAsset` reads in a signal, or give the Scene `volatile: true`. |
 | `style.pointer-events` | Find what a click lands on with `scene.controllersAt`. |
 | `style.cursor` | Set the cursor on the Renderer, from `scene.controllersAt`. |
 | `style.will-change` | It does nothing on a canvas, so it can go. |

@@ -15,6 +15,7 @@ import {
 	createController,
 } from '../src/Controller'
 import { Scene, type SceneOptions } from '../src/Scene'
+import { traceCreation } from '../src/canvasIssues'
 import { createCanvasPainter } from '../src/canvasPainter'
 // This file's own text, to find which line a Controller was created on
 import thisFile from './canvasIssues.test.ts?raw'
@@ -198,6 +199,20 @@ describe('Canvas Issues', () => {
 				new RegExp(`test/canvasIssues\\.test\\.ts:${line}$`),
 			)
 			expect(logged()[0].split('\n')[1]).toBe(`  created at ${issue.createdAt}`)
+		})
+
+		it('unless traceCreation is off, as it is in a production build', () => {
+			traceCreation(false)
+			const untraced = sprite('branch-12', { class: 'leafy' })
+			traceCreation(true)
+			const [issue] = paint([untraced]).canvasIssues()
+			expect(issue).toEqual({
+				feature: 'class',
+				type: 'branch-12',
+				id: 'branch-12',
+				fix: expect.any(String),
+			})
+			expect(logged()[0]).not.toContain('created at')
 		})
 
 		it("and what called that, for a game's own helper, leaving out the test runner's code", () => {
