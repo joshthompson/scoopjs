@@ -238,3 +238,86 @@ describe('hitTest', () => {
 		expect(a.hitTest(b)).toBe(false)
 	})
 })
+
+describe('Scene on the display Tick clock', () => {
+	beforeEach(() => vi.useFakeTimers())
+	afterEach(() => vi.useRealTimers())
+
+	/**
+	 * A scene with `controllers` in it, ticking on the screen's refresh: a
+	 * Tick a refresh, the fake timers' refreshes being 16 ms apart.
+	 */
+	async function scene(...controllers: ReturnType<typeof walker>[]) {
+		const created = new Scene('test', {
+			width: 100,
+			height: 100,
+			frameRate: 16,
+			tickClock: 'display',
+			setup: (s) => s.addController(...controllers),
+		})
+		await vi.advanceTimersByTimeAsync(0)
+		// The first refresh only starts the clock
+		vi.advanceTimersToNextFrame()
+		return created
+	}
+
+	it('ticks once a refresh, with no timer of its own', async () => {
+		const a = walker('a')
+		const s = await scene(a)
+		const x = a.data.x()
+		for (let refresh = 0; refresh < 5; refresh++) vi.advanceTimersToNextFrame()
+		expect(a.data.x()).toBe(x + 5)
+		expect(s.interval).toBe(0)
+		s.destroy()
+	})
+
+	it('paints what a Tick moved in the same refresh, with nextRefresh', async () => {
+		const a = walker('a')
+		const s = await scene(a)
+		const painted: number[] = []
+		s.tickers.add(() => s.nextRefresh(() => painted.push(a.data.x())))
+		vi.advanceTimersToNextFrame()
+		expect(painted).toEqual([a.data.x()])
+		s.destroy()
+	})
+
+	it('asks for the next refresh with nextRefresh outside one', async () => {
+		const s = await scene()
+		const job = vi.fn()
+		const cancel = s.nextRefresh(job)
+		expect(job).not.toHaveBeenCalled()
+		vi.advanceTimersToNextFrame()
+		expect(job).toHaveBeenCalledTimes(1)
+		s.nextRefresh(job)
+		cancel()
+		const other = s.nextRefresh(job)
+		other()
+		vi.advanceTimersToNextFrame()
+		expect(job).toHaveBeenCalledTimes(2)
+		s.destroy()
+	})
+
+	it("doesn't tick off the screen, nor catch up once it's back", async () => {
+		const a = walker('a')
+		const s = await scene(a)
+		const x = a.data.x()
+		s.visible.set(false)
+		for (let refresh = 0; refresh < 10; refresh++) vi.advanceTimersToNextFrame()
+		expect(a.data.x()).toBe(x)
+		s.visible.set(true)
+		// The clock starts again, then a Tick a refresh
+		vi.advanceTimersToNextFrame()
+		vi.advanceTimersToNextFrame()
+		expect(a.data.x()).toBe(x + 1)
+		s.destroy()
+	})
+
+	it('stops ticking once destroyed', async () => {
+		const a = walker('a')
+		const s = await scene(a)
+		const x = a.data.x()
+		s.destroy()
+		for (let refresh = 0; refresh < 5; refresh++) vi.advanceTimersToNextFrame()
+		expect(a.data.x()).toBe(x)
+	})
+})

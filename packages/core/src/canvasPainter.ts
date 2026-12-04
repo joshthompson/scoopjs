@@ -559,14 +559,15 @@ export function createCanvasPainter(options: CanvasPainterOptions) {
 
 	// A repaint at most once a display frame, and only once something has
 	// changed since the last.
-	let frameRequest: number | undefined
+	let cancelPaint: (() => void) | undefined
 	// An image that's loaded already says so while it's being painted, which
 	// is no reason to paint again.
 	let painting = false
 	const invalidate = () => {
 		if (painting) return
-		frameRequest ??= requestAnimationFrame(() => {
-			frameRequest = undefined
+		// In the refresh a Tick's in, on the display Tick clock: in step with it
+		cancelPaint ??= scene.nextRefresh(() => {
+			cancelPaint = undefined
 			painting = true
 			try {
 				paint()
@@ -657,7 +658,7 @@ export function createCanvasPainter(options: CanvasPainterOptions) {
 			following.dispose()
 			forgetResolved()
 			scene.tickers.delete(tick)
-			if (frameRequest !== undefined) cancelAnimationFrame(frameRequest)
+			cancelPaint?.()
 		},
 	}
 }
