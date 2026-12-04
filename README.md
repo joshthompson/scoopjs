@@ -37,4 +37,6 @@ writes. On `main`, the release Action keeps a "Version Packages" PR open, and
 merging that PR publishes to GitHub Packages, for now. See [How releases
 work](https://joshthompson.github.io/scoopjs/versions#how-releases-work).
 
+Upgrading a game from 0.3: [docs/upgrading-to-0.4.md](docs/upgrading-to-0.4.md).
+
 Words used here: [GLOSSARY.md](GLOSSARY.md).

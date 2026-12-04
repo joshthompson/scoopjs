@@ -1468,7 +1468,7 @@ describe('the Canvas Renderer paints', () => {
 		})
 	})
 
-	describe('by how things are now, whatever it kept from the last paint', () => {
+	describe('a volatile Scene by how things are now, whatever it kept from the last paint', () => {
 		/** Painted once already, then again after a Tick. */
 		function repaint(ctx: RecordingContext) {
 			ctx.reset()
@@ -1499,7 +1499,7 @@ describe('the Canvas Renderer paints', () => {
 			const ghost = styled('ghost', () => fading)
 			// And one given in its options, for good
 			const cape = sprite('cape', { style: worn })
-			const { ctx } = paint([ghost, cape])
+			const { ctx } = paint([ghost, cape], { volatile: true })
 			frames.run()
 			expect(ctx.draws.map((d) => d.state.globalAlpha)).toEqual([1, 1])
 			fading.opacity = 0.5
@@ -1523,7 +1523,7 @@ describe('the Canvas Renderer paints', () => {
 				opacity,
 				transform: `rotate(${turn}deg)`,
 			}))
-			const { ctx } = paint([ghost])
+			const { ctx } = paint([ghost], { volatile: true })
 			frames.run()
 			expect(ctx.draws[0].state.globalAlpha).toBe(1)
 			expect(rounded(ctx.draws[0].state.transform).b).toBe(0)
@@ -1565,6 +1565,7 @@ describe('the Canvas Renderer paints', () => {
 			loadAll('a', 'b', 'c')
 			const { scene, ctx } = paint([sprite('a'), sprite('b')], {
 				assetOrder: ['a', 'b'],
+				volatile: true,
 			})
 			const order = () => ctx.draws.map((d) => d.image)
 			frames.run()
@@ -1591,7 +1592,7 @@ describe('the Canvas Renderer paints', () => {
 			loadAll('a', 'b')
 			let lifted = false
 			const a = styled('a', () => (lifted ? { 'z-index': 1 } : {}))
-			const { ctx } = paint([a, sprite('b')])
+			const { ctx } = paint([a, sprite('b')], { volatile: true })
 			frames.run()
 			expect(ctx.draws.map((d) => d.image)).toEqual(['a.png', 'b.png'])
 			lifted = true
@@ -1608,7 +1609,7 @@ describe('the Canvas Renderer paints', () => {
 			const made = styled('ghost', () => fading)
 			// A copy has the Sprite, but nothing the engine keeps on its own
 			const copy: AnyController = { ...made, id: 'copy' }
-			const { ctx } = paint([copy])
+			const { ctx } = paint([copy], { volatile: true })
 			frames.run()
 			expect(ctx.draws.map((d) => d.state.globalAlpha)).toEqual([0.5])
 			fading.opacity = 0.25
@@ -1653,6 +1654,304 @@ describe('the Canvas Renderer paints', () => {
 			expect(sets('filter')).toBe(1)
 			expect(sets('shadowColor')).toBe(1)
 			expect(sets('globalAlpha')).toBe(2)
+		})
+	})
+
+	describe('following signals, as the DOM Renderer does', () => {
+		function repaint(ctx: RecordingContext) {
+			ctx.reset()
+			vi.advanceTimersByTime(10)
+			frames.run()
+		}
+
+		/** A Sprite whose x and opacity come from a plain object, not signals. */
+		function plain(
+			id: string,
+			at: { x: number; opacity: number },
+			options: Partial<ControllerProps<ControllerBaseType>> = {},
+		) {
+			return createController<ControllerBaseType>({
+				frames: [`${id}.png`],
+				...options,
+				init: () => ({
+					id,
+					type: id,
+					x: () => at.x,
+					y: () => 0,
+					width: () => 10,
+					height: () => 10,
+					style: () => ({ opacity: at.opacity }),
+				}),
+			})
+		}
+
+		const drawn = (ctx: RecordingContext) =>
+			ctx.draws.map((d) => [d.state.transform.e, d.state.globalAlpha])
+
+		it('a Controller where its signals last put it, though a plain value has changed', () => {
+			loadAll('a')
+			const at = { x: 1, opacity: 1 }
+			const { ctx } = paint([plain('a', at)])
+			frames.run()
+			at.x = 5
+			at.opacity = 0.5
+			repaint(ctx)
+			expect(drawn(ctx)).toEqual([[1, 1]])
+		})
+
+		it('a Controller whose signals have changed, with everything it reads now', () => {
+			loadAll('a')
+			const at = { x: 1, opacity: 1 }
+			const [nudge, setNudge] = createSignal(0)
+			const a = createController<ControllerBaseType>({
+				frames: ['a.png'],
+				init: () => ({
+					id: 'a',
+					type: 'a',
+					x: () => at.x + nudge(),
+					y: () => 0,
+					width: () => 10,
+					height: () => 10,
+					style: () => ({ opacity: at.opacity + nudge() * 0 }),
+				}),
+			})
+			const { ctx } = paint([a])
+			frames.run()
+			at.x = 5
+			at.opacity = 0.5
+			setNudge(1)
+			repaint(ctx)
+			expect(drawn(ctx)).toEqual([[6, 0.5]])
+		})
+
+		it('a volatile Controller by how it is now, and what it carries with it', () => {
+			loadAll('a', 'hat', 'b')
+			const at = { x: 1, opacity: 1 }
+			const a = plain('a', at, { volatile: true })
+			a.attach(sprite('hat', { x: 2 }))
+			const other = { x: 50, opacity: 1 }
+			const { ctx } = paint([a, plain('b', other)])
+			frames.run()
+			at.x = 5
+			at.opacity = 0.5
+			other.x = 70
+			repaint(ctx)
+			expect(drawn(ctx)).toEqual([
+				[5, 0.5],
+				[7, 0.5],
+				[50, 1],
+			])
+		})
+
+		it('a Controller that says it is not volatile by its signals, in a Scene that is', () => {
+			loadAll('a', 'b')
+			const at = { x: 1, opacity: 1 }
+			const other = { x: 50, opacity: 1 }
+			const { ctx } = paint(
+				[plain('a', at, { volatile: false }), plain('b', other)],
+				{ volatile: true },
+			)
+			frames.run()
+			at.x = 5
+			other.x = 70
+			repaint(ctx)
+			expect(drawn(ctx)).toEqual([
+				[1, 1],
+				[70, 1],
+			])
+		})
+
+		it('in a draw order that follows z-indexes and Controllers coming and going', () => {
+			loadAll('a', 'b', 'c')
+			const [lifted, setLifted] = createSignal(false)
+			const a = createController<ControllerBaseType>({
+				frames: ['a.png'],
+				init: () => ({
+					id: 'a',
+					type: 'a',
+					x: () => 0,
+					y: () => 0,
+					width: () => 10,
+					height: () => 10,
+					style: () => (lifted() ? { 'z-index': 1 } : {}),
+				}),
+			})
+			const { scene, ctx } = paint([a, sprite('b')])
+			const order = () => ctx.draws.map((d) => d.image)
+			frames.run()
+			expect(order()).toEqual(['a.png', 'b.png'])
+			setLifted(true)
+			repaint(ctx)
+			expect(order()).toEqual(['b.png', 'a.png'])
+			scene.addController(sprite('c'))
+			repaint(ctx)
+			expect(order()).toEqual(['b.png', 'c.png', 'a.png'])
+			scene.removeController('b')
+			repaint(ctx)
+			expect(order()).toEqual(['c.png', 'a.png'])
+		})
+
+		it('asking each Controller where it is only when a signal it read changes', () => {
+			loadAll('a', 'b')
+			let asked = 0
+			const [x, setX] = createSignal(3)
+			const a = createController<ControllerBaseType>({
+				frames: ['a.png'],
+				init: () => ({
+					id: 'a',
+					type: 'a',
+					x: () => {
+						asked++
+						return x()
+					},
+					y: () => 0,
+					width: () => 10,
+					height: () => 10,
+				}),
+			})
+			const { ctx } = paint([a, sprite('b')])
+			frames.run()
+			const once = asked
+			repaint(ctx)
+			repaint(ctx)
+			expect(asked).toBe(once)
+			expect(ctx.draws).toHaveLength(2)
+			setX(4)
+			repaint(ctx)
+			expect(asked).toBeGreaterThan(once)
+			expect(ctx.draws[0].state.transform.e).toBe(4)
+		})
+
+		it('a Controller that changes every paint where it is each time, then left alone once it settles', () => {
+			loadAll('a')
+			let asked = 0
+			const [x, setX] = createSignal(0)
+			const a = createController<ControllerBaseType>({
+				frames: ['a.png'],
+				init: () => ({
+					id: 'a',
+					type: 'a',
+					x: () => {
+						asked++
+						return x()
+					},
+					y: () => 0,
+					width: () => 10,
+					height: () => 10,
+				}),
+			})
+			const { ctx } = paint([a])
+			frames.run()
+			for (let step = 1; step <= 150; step++) {
+				setX(step % 90)
+				repaint(ctx)
+				expect(ctx.draws[0].state.transform.e).toBe(step % 90)
+			}
+			// However long it's gone unfollowed, it's followed again in the end
+			for (let still = 0; still < 100; still++) repaint(ctx)
+			const settled = asked
+			for (let still = 0; still < 100; still++) repaint(ctx)
+			expect(asked).toBe(settled)
+			setX(7)
+			repaint(ctx)
+			expect(ctx.draws[0].state.transform.e).toBe(7)
+		})
+
+		describe("with the Scene's Asset Resolver", () => {
+			it('asked for each image once, and again when a signal it read changes', () => {
+				loadAll('a', 'winter-a')
+				const [season, setSeason] = createSignal('')
+				const resolveAsset = vi.fn((url: string) => `${season()}${url}`)
+				const { ctx } = paint(
+					[sprite('a'), sprite('a2', { frames: ['a.png'] })],
+					{
+						resolveAsset,
+					},
+				)
+				frames.run()
+				// The Scene asks too, as it preloads; only the painter's asking counts.
+				resolveAsset.mockClear()
+				repaint(ctx)
+				repaint(ctx)
+				expect(resolveAsset).not.toHaveBeenCalled()
+				setSeason('winter-')
+				repaint(ctx)
+				expect(resolveAsset).toHaveBeenCalledTimes(1)
+				expect(ctx.draws.map((d) => d.image)).toEqual([
+					'winter-a.png',
+					'winter-a.png',
+				])
+			})
+
+			it('asked every paint in a volatile Scene', () => {
+				loadAll('a', 'winter-a')
+				let season = ''
+				const { ctx } = paint([sprite('a')], {
+					volatile: true,
+					resolveAsset: (url) => `${season}${url}`,
+				})
+				frames.run()
+				season = 'winter-'
+				repaint(ctx)
+				expect(ctx.draws.map((d) => d.image)).toEqual(['winter-a.png'])
+			})
+		})
+
+		describe('with checkSignals', () => {
+			it('reporting a Controller that has changed without a signal, once', () => {
+				const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+				loadAll('a', 'b', 'still')
+				const at = { x: 1, opacity: 1 }
+				const faded = { x: 20, opacity: 1 }
+				const { scene, ctx } = paint(
+					[plain('a', at), plain('b', faded), sprite('still')],
+					{ checkSignals: true },
+				)
+				frames.run()
+				expect(scene.canvasIssues()).toEqual([])
+				at.x = 5
+				faded.opacity = 0.5
+				repaint(ctx)
+				repaint(ctx)
+				expect(
+					scene.canvasIssues().map(({ type, feature }) => [type, feature]),
+				).toEqual([
+					['a', 'position changed without a signal'],
+					['b', 'style changed without a signal'],
+				])
+				expect(scene.canvasIssues()[0].fix).toMatch(/volatile: true/)
+				expect(errors).toHaveBeenCalledTimes(2)
+			})
+
+			it('reporting an Asset Resolver whose answer has changed without one', () => {
+				vi.spyOn(console, 'error').mockImplementation(() => {})
+				loadAll('a', 'winter-a')
+				let season = ''
+				const { scene, ctx } = paint([sprite('a')], {
+					checkSignals: true,
+					resolveAsset: (url) => `${season}${url}`,
+				})
+				frames.run()
+				season = 'winter-'
+				repaint(ctx)
+				expect(scene.canvasIssues().map((issue) => issue.feature)).toEqual([
+					'scene.resolveAsset changed without a signal',
+				])
+			})
+
+			it('nothing for a volatile Controller, nor one that follows its signals', () => {
+				loadAll('a', 'b')
+				const at = { x: 1, opacity: 1 }
+				const b = sprite('b')
+				const { scene, ctx } = paint([plain('a', at, { volatile: true }), b], {
+					checkSignals: true,
+				})
+				frames.run()
+				at.x = 5
+				b.data.setX?.(9)
+				repaint(ctx)
+				expect(scene.canvasIssues()).toEqual([])
+			})
 		})
 	})
 })

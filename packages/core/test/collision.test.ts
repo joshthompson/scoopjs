@@ -45,7 +45,7 @@ function mover(x: number, y: number, solids: Rect[], size = 0) {
 		setY,
 		width: () => size,
 		height: () => size,
-		scene: { getSolidControllerRects: () => solids } as unknown as Scene,
+		scene: { solidRectsThisTick: () => solids } as unknown as Scene,
 	}
 	return data
 }

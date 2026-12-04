@@ -75,6 +75,11 @@ export const player = createController({
 
 It needs `setX` and `setY` in its data, to move it back.
 
+The solids' boxes are read once, as the Tick starts, and every blocked
+Controller that Tick is checked against that list. A solid that moves in
+its own `onEnterFrame` blocks from where it was as the Tick started: where
+it has moved to counts from the next Tick.
+
 `blockBySolids(data, prevX, prevY)` and `blockBySolidsRectPlayer(data,
 prevX, prevY)` do the same by hand: the first for a point (its `x` and `y`
 only), the second for its whole box, as `blockedBySolid` does. Call them
@@ -118,7 +123,8 @@ count as overlapping.
 | `isOverlapping(a, b)` | Whether two `Rect`s overlap. Touching counts, and either missing is `false`. |
 | `controller.distanceTo(x, y)` | How far its `x`, `y` is from a point. |
 | `controller.direction(x, y)` | The angle from its `x`, `y` to a point, in radians, for `Math.cos` and `Math.sin`. |
-| `scene.getSolidControllerRects()` | The solid boxes in the Scene, in Scene pixels. |
+| `scene.getSolidControllerRects()` | The solid boxes in the Scene, in Scene pixels, as they are now. |
+| `scene.solidRectsThisTick()` | The solid boxes this Tick's Controllers are blocked by: as they were when it started. |
 
 `distanceTo` and `direction` measure from a Controller's top-left corner.
 For its middle, add half its size:

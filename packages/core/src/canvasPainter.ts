@@ -1,9 +1,12 @@
 import {
 	type Accessor,
+	type Owner,
 	createEffect,
+	createReaction,
 	createRoot,
+	getOwner,
 	onCleanup,
-	untrack,
+	runWithOwner,
 } from 'solid-js'
 import type { AnyController } from './Controller'
 import type { Scene } from './Scene'
@@ -12,13 +15,13 @@ import {
 	reportControllerIssues,
 	reportMissingImage,
 	reportSceneIssues,
+	reportUnfollowed,
+	reportUnfollowedAsset,
 } from './canvasIssues'
 import { partsOf } from './controllerParts'
-import { drawOrder } from './drawOrder'
 import { createFilterApplier } from './filterApplier'
+import { type Followed, type Placed, follow, place } from './following'
 import { type ParsedFrame, parsedFrame } from './frames'
-import { boxAround, spriteTransform } from './geometry'
-import { effectiveStyle } from './styleTranslator'
 import type { Rect } from './types'
 
 /** An image ready to paint, with its natural size. */
@@ -131,6 +134,25 @@ function paintFrame(
 	}
 }
 
+/** Whether two Controllers' styles would be painted the same. */
+function sameStyle(a: Placed, b: Placed) {
+	const one = a.style
+	const other = b.style
+	return (
+		one.alpha === other.alpha &&
+		one.hidden === other.hidden &&
+		one.pixelated === other.pixelated &&
+		a.own.translated.zIndex === b.own.translated.zIndex &&
+		JSON.stringify([one.colours, one.shadow]) ===
+			JSON.stringify([other.colours, other.shadow])
+	)
+}
+
+/** Whether two Controllers would be painted in the same place. */
+function samePlace(a: Placed, b: Placed) {
+	return JSON.stringify([a.m, a.box]) === JSON.stringify([b.m, b.box])
+}
+
 /**
  * Everything the Canvas Renderer does but put a `<canvas>` on the page: it
  * paints a Scene onto one, every display frame something changed, until it's
@@ -170,6 +192,59 @@ export function createCanvasPainter(options: CanvasPainterOptions) {
 		return entry.loaded
 	}
 
+	// What the Scene's Asset Resolver gives for each image, kept until a
+	// signal it read changes, as the DOM Renderer's Sprites keep it: it's the
+	// game's own code, and would otherwise run for every Sprite, every paint.
+	// A volatile Scene's is asked every time.
+	let resolvers: Owner | undefined
+	let disposeResolvers: (() => void) | undefined
+	const resolvedBy = new Map<
+		string,
+		{ now?: string; follow: (read: () => void) => void }
+	>()
+	// How many are kept: more than any game shows at once
+	const keptResolved = 4096
+	const forgetResolved = () => {
+		disposeResolvers?.()
+		resolvedBy.clear()
+		resolvers = undefined
+	}
+	const resolve = (url: string) => {
+		// Most Scenes have none, and every image is itself
+		if (!scene.options.resolveAsset) return url
+		if (scene.options.volatile) return scene.resolveAsset(url)
+		let resolved = resolvedBy.get(url)
+		if (!resolved) {
+			if (resolvedBy.size >= keptResolved) forgetResolved()
+			resolvers ??= createRoot((dispose) => {
+				disposeResolvers = dispose
+				return getOwner() as Owner
+			})
+			const kept = {
+				now: undefined as string | undefined,
+				follow: runWithOwner(resolvers, () =>
+					createReaction(() => {
+						kept.now = undefined
+						invalidate()
+					}),
+				) as (read: () => void) => void,
+			}
+			resolved = kept
+			resolvedBy.set(url, resolved)
+		}
+		const asked = resolved
+		if (asked.now === undefined) {
+			asked.follow(() => {
+				asked.now = scene.resolveAsset(url)
+			})
+		}
+		const kept = asked.now as string
+		if (scene.options.checkSignals && scene.resolveAsset(url) !== kept) {
+			reportUnfollowedAsset(scene)
+		}
+		return kept
+	}
+
 	/**
 	 * Paints a Controller's current Frame into its Sprite's own box, (0, 0) to
 	 * its size, leaving the context as it found it.
@@ -182,7 +257,7 @@ export function createCanvasPainter(options: CanvasPainterOptions) {
 		const written = sprite.frames[controller.currentFrame()]
 		if (written === undefined) return
 		const frame = parsedFrame(written)
-		const resolved = scene.resolveAsset(frame.url)
+		const resolved = resolve(frame.url)
 		const original = image(resolved, controller)
 		if (!original) return
 		// Recoloured by the style's filter, where the context can't do it
@@ -369,9 +444,27 @@ export function createCanvasPainter(options: CanvasPainterOptions) {
 		filters?.forget()
 		smoothing = undefined
 		const pixelated = !!options.pixelated?.()
-		for (const controller of drawOrder(scene)) {
-			paintController(ctx, controller, cameraRect, pixelated)
+		for (const entry of following.order()) {
+			paintController(ctx, entry, cameraRect, pixelated)
 		}
+	}
+
+	/**
+	 * How a Controller is painted, as its following has it. With the
+	 * Scene's `checkSignals` on, what's kept is checked against how it is now,
+	 * and one that's changed without a signal saying so is a Canvas Issue.
+	 */
+	const placedNow = (entry: Followed): Placed => {
+		const kept = entry.placed
+		if (scene.options.checkSignals && !entry.volatile) {
+			const now = place(entry.controller)
+			if (!sameStyle(kept, now))
+				reportUnfollowed(scene, entry.controller, 'style')
+			else if (!samePlace(kept, now)) {
+				reportUnfollowed(scene, entry.controller, 'position')
+			}
+		}
+		return kept
 	}
 
 	/**
@@ -382,18 +475,14 @@ export function createCanvasPainter(options: CanvasPainterOptions) {
 	 */
 	const paintController = (
 		context: CanvasRenderingContext2D,
-		controller: AnyController,
+		entry: Followed,
 		cameraRect: Rect,
 		pixelated: boolean,
 	) => {
-		const style = effectiveStyle(controller)
-		if (style.hidden) return
-		const m = spriteTransform(controller)
-		// Nothing the camera doesn't see costs anything to paint. Each part is
-		// checked on its own, since one can reach out past its carrier.
-		// Each part is checked with all its Draw Hook reaches past its box
-		const { width, height } = controller.sprite()
-		const box = boxAround(m, width, height, controller.drawReach)
+		const { controller } = entry
+		const { style, own, m, box } = placedNow(entry)
+		if (!m || !box) return
+		// Nothing the camera doesn't see costs anything to paint
 		if (
 			box.x >= cameraRect.x + cameraRect.width ||
 			box.y >= cameraRect.y + cameraRect.height ||
@@ -403,7 +492,7 @@ export function createCanvasPainter(options: CanvasPainterOptions) {
 			return
 		}
 		// Reported the first time it's drawn, and only then: nothing marks it
-		reportControllerIssues(scene, controller)
+		reportControllerIssues(scene, controller, own)
 		const smoothed = !(pixelated || style.pixelated)
 		// The Sprite's transform, from the camera, in the backing store's pixels
 		let x = density * (m.e - cameraRect.x)
@@ -459,7 +548,7 @@ export function createCanvasPainter(options: CanvasPainterOptions) {
 			controller.draw({
 				ctx: context,
 				drawDefault: () => paintCurrentFrame(context, controller),
-				image: (url) => image(scene.resolveAsset(url), controller),
+				image: (url) => image(resolve(url), controller),
 				$scene: scene,
 			})
 		} finally {
@@ -506,6 +595,13 @@ export function createCanvasPainter(options: CanvasPainterOptions) {
 	}
 	painterTicks.add(tick)
 	scene.tickers.add(tick)
+	// Each Controller's `onMount` runs once it's in the Scene, as the DOM
+	// Renderer runs it once its Sprite's on the page.
+	const following = follow(
+		scene,
+		(controller) => mountWithoutElement(scene, controller),
+		() => invalidate(),
+	)
 	const disposeEffects = createRoot((dispose) => {
 		// The Renderer resizing. The canvas takes its size on the page now, and
 		// its backing store fits it exactly as it's next painted.
@@ -551,58 +647,14 @@ export function createCanvasPainter(options: CanvasPainterOptions) {
 		const fonts = typeof document === 'undefined' ? undefined : document.fonts
 		fonts?.addEventListener('loadingdone', invalidate)
 		onCleanup(() => fonts?.removeEventListener('loadingdone', invalidate))
-		// Each Controller's `onMount`, once it's in the Scene, as the DOM
-		// Renderer runs it once its Sprite's on the page. One taken out and
-		// put back is mounted again, as it would be there.
-		let mounted = new Set<AnyController>()
-		createEffect(() => {
-			const present = new Set(scene.getAllControllers())
-			untrack(() => {
-				for (const controller of present) {
-					if (!mounted.has(controller)) mountWithoutElement(scene, controller)
-				}
-			})
-			mounted = present
-		})
-		// A Frame stepping, which on the `'display'` frame clock happens
-		// between Ticks, and Controllers coming and going. Each Controller's
-		// Frame is watched on its own, so one stepping is only that one read
-		// again, not every Controller in the Scene.
-		const watched = new Map<AnyController, () => void>()
-		createEffect(() => {
-			const present = new Set(scene.getAllControllers())
-			untrack(() => {
-				for (const [controller, unwatch] of watched) {
-					if (present.has(controller)) continue
-					unwatch()
-					watched.delete(controller)
-				}
-				for (const controller of present) {
-					if (watched.has(controller)) continue
-					watched.set(
-						controller,
-						createRoot((unwatch) => {
-							createEffect(() => {
-								controller.currentFrame()
-								invalidate()
-							})
-							return unwatch
-						}),
-					)
-				}
-			})
-			invalidate()
-		})
-		onCleanup(() => {
-			for (const unwatch of watched.values()) unwatch()
-			watched.clear()
-		})
 		return dispose
 	})
 
 	return {
 		dispose() {
 			disposeEffects()
+			following.dispose()
+			forgetResolved()
 			scene.tickers.delete(tick)
 			if (frameRequest !== undefined) cancelAnimationFrame(frameRequest)
 		},

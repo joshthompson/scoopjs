@@ -226,6 +226,36 @@ function parseTranslate(
 }
 
 /**
+ * How far a Sprite's own style moves it with `translate`, for the DOM
+ * Renderer to add where the Sprite is and place it with `translate` too,
+ * which the browser moves without laying the page out again. Undefined
+ * where that can't be added to, as the style sets `top` or `left` itself,
+ * or a `translate` that isn't one or two lengths the Sprite's size
+ * settles: the Sprite is then placed with `top` and `left`, and the
+ * style's own go on top as they are.
+ */
+export function styleTranslate(
+	style: object | undefined,
+	width: number,
+	height: number,
+): Vector | undefined {
+	if (!style) return none
+	const { top, left, translate } = style as Record<string, unknown>
+	if (!absent(top) || !absent(left)) return undefined
+	if (absent(translate)) return none
+	// A z can't be added to in two lengths
+	if (
+		typeof translate !== 'string' ||
+		translate.trim().split(/\s+/).length > 2
+	) {
+		return undefined
+	}
+	return parseTranslate(translate, width, height)
+}
+
+const none: Vector = { x: 0, y: 0 }
+
+/**
  * The keys of a style that place its Sprite, `translate` and
  * `transform-origin`, whose values can't be read, which are Canvas Issues.
  */
