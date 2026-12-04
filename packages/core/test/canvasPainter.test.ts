@@ -12,6 +12,7 @@ import {
 	maxBackingArea,
 	settleMs,
 } from '../src/canvasPainter'
+import { keptPixels, steadyPaints } from '../src/filterApplier'
 import type { Matrix } from '../src/geometry'
 import {
 	type RecordingContext,
@@ -1198,6 +1199,143 @@ describe('the Canvas Renderer paints', () => {
 				'sepia(0.5) saturate(2) hue-rotate(90deg) brightness(1.5)',
 			)
 			expect(stateOf(ctx, 'plain.png')?.filter).toBe('none')
+		})
+
+		describe('a colour filter that stays the same', () => {
+			/** Paints again, as a Tick with the Scene running does. */
+			const repaint = (times: number) => {
+				for (let n = 0; n < times; n++) {
+					vi.advanceTimersByTime(100)
+					frames.run()
+				}
+			}
+			/** How many images have been filtered into a copy. */
+			const copied = (ctx: RecordingContext) =>
+				contexts.filter((c) => c !== ctx && c.draws.length).length
+
+			it('from a copy filtered once, after enough paints in a row, with no filter set', () => {
+				loadAll('plant', 'plain')
+				const { ctx } = paint([
+					sprite('plant', { style: { filter: 'brightness(0.7)' } }),
+					sprite('plain'),
+				])
+				frames.run()
+				repaint(steadyPaints - 2)
+				expect(stateOf(ctx, 'plant.png')?.filter).toBe('brightness(0.7)')
+				ctx.reset()
+				repaint(1)
+				// The copy is the image drawn through the filter, at its own size
+				const copies = contexts.filter((c) => c !== ctx && c.draws.length)
+				expect(copies).toHaveLength(1)
+				expect(copies[0].draws[0].state.filter).toBe('brightness(0.7)')
+				expect(copies[0].draws[0].dest).toEqual({
+					x: 0,
+					y: 0,
+					width: 10,
+					height: 10,
+				})
+				expect(stateOf(ctx, 'plant.png')?.filter).toBe('none')
+				expect(ctx.draws.map((d) => d.image)).toEqual([
+					'plant.png',
+					'plain.png',
+				])
+				ctx.reset()
+				repaint(5)
+				expect(copied(ctx)).toBe(1)
+				expect(ctx.draws.every((d) => d.state.filter === 'none')).toBe(true)
+				expect(
+					ctx.calls.filter(
+						(call) =>
+							'property' in call &&
+							call.property === 'filter' &&
+							call.value !== 'none',
+					),
+				).toHaveLength(0)
+			})
+
+			it("through the context's own filter while it's animating", () => {
+				loadAll('a')
+				const [brightness, setBrightness] = createSignal(1)
+				const pulsing = createController<ControllerBaseType>({
+					frames: ['a.png'],
+					init: () => ({
+						id: 'a',
+						type: 'a',
+						x: () => 0,
+						y: () => 0,
+						width: () => 10,
+						height: () => 10,
+						style: () => ({ filter: `brightness(${brightness()})` }),
+					}),
+				})
+				const { ctx } = paint([pulsing])
+				frames.run()
+				for (let step = 1; step <= steadyPaints * 3; step++) {
+					// The same value for two paints, as a Scene that repaints
+					// between Ticks draws it
+					setBrightness(1 + (Math.floor(step / 2) % 20) / 100)
+					repaint(1)
+				}
+				expect(copied(ctx)).toBe(0)
+				expect(ctx.draws.at(-1)?.state.filter).toMatch(/^brightness/)
+			})
+
+			it("through the context's own filter for a Draw Hook, which draws what it likes", () => {
+				loadAll('a')
+				const hooked = createController<ControllerBaseType>({
+					frames: ['a.png'],
+					style: { filter: 'sepia(1)' },
+					init: () => ({
+						id: 'a',
+						type: 'a',
+						x: () => 0,
+						y: () => 0,
+						width: () => 10,
+						height: () => 10,
+					}),
+					draw: ({ drawDefault }) => drawDefault(),
+				})
+				const { ctx } = paint([hooked])
+				frames.run()
+				repaint(steadyPaints + 5)
+				expect(copied(ctx)).toBe(0)
+				expect(ctx.draws.at(-1)?.state.filter).toBe('sepia(1)')
+			})
+
+			it('without a copy of an image too big to keep', () => {
+				images.load('huge.png', 4000, 1001)
+				const { ctx } = paint([
+					sprite('huge', { style: { filter: 'sepia(1)' } }),
+				])
+				frames.run()
+				repaint(steadyPaints + 5)
+				expect(4000 * 1001).toBeGreaterThan(keptPixels / 4)
+				expect(copied(ctx)).toBe(0)
+				expect(ctx.draws.at(-1)?.state.filter).toBe('sepia(1)')
+			})
+
+			it('letting go of the copies drawn longest ago, past what it keeps', () => {
+				// Each a little under a quarter of what's kept, so the fifth
+				// pushes the first out
+				const side = Math.floor(Math.sqrt(keptPixels / 4)) - 1
+				const ids = ['a', 'b', 'c', 'd', 'e']
+				for (const id of ids) images.load(`${id}.png`, side, side)
+				const sprites = ids.map((id) =>
+					sprite(id, { style: { filter: 'sepia(1)' } }),
+				)
+				const { ctx, scene } = paint(sprites.slice(0, 4))
+				frames.run()
+				repaint(steadyPaints)
+				expect(copied(ctx)).toBe(4)
+				scene.removeController('a')
+				scene.addController(sprites[4])
+				repaint(steadyPaints + 1)
+				expect(copied(ctx)).toBe(5)
+				// `a` comes back, and has to be copied again
+				scene.addController(sprites[0])
+				repaint(steadyPaints + 1)
+				expect(copied(ctx)).toBe(6)
+			})
 		})
 
 		it("drop-shadow, through the context's shadow, turned and scaled as its Sprite is", () => {

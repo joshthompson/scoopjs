@@ -4,6 +4,21 @@ ScoopJS is pre-1.0: any minor version can break the API. This page sums up
 what each release brought and what to change when you upgrade. Every
 change, in full, is in the [Changelog](/changelog).
 
+## 0.4.1
+
+**A colour filter that stays the same is drawn once.** No API changes.
+
+- Under the Canvas Renderer, an image drawn with the same `filter` colour
+  functions paint after paint is filtered once into a copy, and painted from
+  that. Chrome filters an image again every time it's drawn through a
+  canvas's filter, which cost more than the DOM Renderer's CSS filters did.
+  In freediver's cave, with 80 plants each dimmed by `brightness()`, the
+  browser's GPU process does 82% less work. An animated filter is drawn as
+  before.
+- Along an edge inside an image where a filter brightens colours past white,
+  a pixel can be a shade different from 0.4.0, since the image is filtered
+  before it's scaled, not after.
+
 ## 0.4.0
 
 **Faster, by reading less.** Five changes to when the engine reads a game's
