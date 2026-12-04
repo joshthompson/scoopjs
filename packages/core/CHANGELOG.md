@@ -1,5 +1,15 @@
 # @joshthompson/scoopjs
 
+## 0.3.1
+
+### Patch Changes
+
+- [#4](https://github.com/joshthompson/scoopjs/pull/4) [`688eb0a`](https://github.com/joshthompson/scoopjs/commit/688eb0aa2de8444ff837f2bbaa7d52556bc31f4c) Thanks [@joshthompson](https://github.com/joshthompson)! - `createConnectedController` now uses every option it takes. `width` and `height` are given the base's data, as their type says, `xScale` flips the part, `solid` is kept on it, and `transformOrigin` works as a deprecated name for `origin`. Before, `width` and `height` were called without the data, and the other three were ignored.
+
+- [#6](https://github.com/joshthompson/scoopjs/pull/6) [`3ef7dc8`](https://github.com/joshthompson/scoopjs/commit/3ef7dc8bb15040cc701e0b463eaf334ea15ff184) Thanks [@joshthompson](https://github.com/joshthompson)! - The Canvas Renderer paints with far less work of its own, and draws exactly what it drew before. A Controller's style is only read again once it has changed, where it was read several times a paint; the draw order is only sorted again once a Controller has come or gone; a Sprite's transform is worked out without a matrix for every step; and the canvas is only told its alpha, filter, shadow and smoothing where they change from one Sprite to the next. In a race in run-game the engine's own script time is down by about 40%, and on the stress page by about 70%.
+  
+  A Tick is lighter too: the Frame stepper asks each Controller for its Frames, state and interval once a step rather than twice, and where a Controller was created is only written out if it turns out to have a Canvas Issue, which makes creating one about 30% quicker.
+
 ## 0.3.0
 
 ### Minor Changes
