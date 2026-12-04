@@ -260,7 +260,8 @@ export function createCanvasPainter(options: CanvasPainterOptions) {
 		const resolved = resolve(frame.url)
 		const original = image(resolved, controller)
 		if (!original) return
-		// Recoloured by the style's filter, where the context can't do it
+		// Recoloured by the style's filter, where the context can't do it, or
+		// where the filter has stayed the same long enough to keep a copy
 		const loaded = filters?.image(resolved, original) ?? original
 		// `inner.rotation` turns only the Frame, not the box or the parts
 		// attached to it, about `inner.origin` or the middle, as the DOM
@@ -517,7 +518,7 @@ export function createCanvasPainter(options: CanvasPainterOptions) {
 			x,
 			y,
 		)
-		filters?.apply(style, m, density)
+		filters?.apply(style, m, density, !controller.draw)
 		// Set for every Sprite that changes it, so one's `image-rendering`
 		// isn't left for the next, and for the first of every paint, since
 		// resizing a canvas resets it. A Draw Hook paints with it too.

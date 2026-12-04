@@ -133,6 +133,41 @@ function recolour(loaded: LoadedImage, filters: ColourFilter[]): LoadedImage {
 const keptCopies = 256
 
 /**
+ * How many paints in a row an image has to be drawn with the same colour
+ * filters before a filtered copy of it is kept: a filter that's animating
+ * changes sooner, and is left to the context. A Scene can repaint between
+ * Ticks, so it's more paints than one value of an animated filter lasts.
+ */
+export const steadyPaints = 30
+
+/**
+ * How many pixels of filtered copies are kept, where the context has a
+ * `filter` of its own: 64MB of them. Past that, the copies drawn longest ago
+ * go, and an image a quarter that size or more is never copied.
+ */
+export const keptPixels = 16_000_000
+
+/**
+ * A copy of an image with the context's own `filter` drawn into it, so it can
+ * be painted from then on with no filter at all.
+ */
+function filtered(
+	loaded: LoadedImage,
+	filter: string,
+): LoadedImage | undefined {
+	const { width, height } = loaded
+	if (!(width > 0 && height > 0)) return
+	const copy = document.createElement('canvas')
+	copy.width = width
+	copy.height = height
+	const context = copy.getContext('2d')
+	if (!context) return
+	context.filter = filter
+	context.drawImage(loaded.image, 0, 0, width, height)
+	return { image: copy, width, height }
+}
+
+/**
  * Puts a Controller's style onto a context, for painting it: its alpha,
  * filter and shadow. Where the context has no `filter`, the colour filters
  * are drawn by recolouring each image instead, once for each rounded value.
@@ -147,6 +182,23 @@ export function createFilterApplier(context: CanvasRenderingContext2D) {
 	// first.
 	const copies = new Map<string, LoadedImage>()
 
+	// Where the context does have a `filter`, it still costs the browser far
+	// more to draw an image through it than to draw one plainly: every such
+	// draw is filtered again. So an image drawn with the same filters paint
+	// after paint is filtered once, into a copy, and painted from that.
+	//
+	// The filters wanted for the Frame about to be painted, when they're left
+	// for `image` to set or to do without.
+	let pending: string | undefined
+	// Which paint this is, to tell paints in a row from paints apart
+	let paintCount = 0
+	// For each image and filters not yet copied: the last paint it was drawn
+	// in, and how many in a row up to then.
+	const steady = new Map<string, { last: number; run: number }>()
+	// Filtered copies by URL and filters, the least recently used first
+	const steadyCopies = new Map<string, LoadedImage>()
+	let steadyPixels = 0
+
 	// What was last set on the context, so that nothing is set again to what
 	// it is already: most Sprites have no style, and telling the context so
 	// for each costs about half what drawing it does. Only good for as long
@@ -159,6 +211,39 @@ export function createFilterApplier(context: CanvasRenderingContext2D) {
 	let shadowY = 0
 	let shadowBlur = 0
 
+	/**
+	 * A filtered copy of an image, once it's been drawn with these filters
+	 * for enough paints in a row, and if there's room to keep it.
+	 */
+	const steadyCopy = (key: string, loaded: LoadedImage, wanted: string) => {
+		const seen = steady.get(key)
+		if (!seen) {
+			// An animated filter is a new one every Tick: forget them all
+			// rather than keep count of every value it's been.
+			if (steady.size >= 4096) steady.clear()
+			steady.set(key, { last: paintCount, run: 1 })
+			return
+		}
+		if (seen.last !== paintCount) {
+			seen.run = seen.last === paintCount - 1 ? seen.run + 1 : 1
+			seen.last = paintCount
+		}
+		if (seen.run < steadyPaints) return
+		const pixels = loaded.width * loaded.height
+		if (pixels > keptPixels / 4) return
+		const copy = filtered(loaded, wanted)
+		if (!copy) return
+		steady.delete(key)
+		steadyCopies.set(key, copy)
+		steadyPixels += pixels
+		for (const [oldest, old] of steadyCopies) {
+			if (steadyPixels <= keptPixels) break
+			steadyCopies.delete(oldest)
+			steadyPixels -= old.width * old.height
+		}
+		return copy
+	}
+
 	return {
 		/**
 		 * Forgets what's set on the context, so the next `apply` sets all of
@@ -167,6 +252,7 @@ export function createFilterApplier(context: CanvasRenderingContext2D) {
 		 */
 		forget() {
 			known = false
+			paintCount++
 		},
 
 		/**
@@ -176,17 +262,30 @@ export function createFilterApplier(context: CanvasRenderingContext2D) {
 		 * pixels to one of the Renderer's, which takes in the screen's density
 		 * and however much CSS scales the canvas, so a shadow is as big as it
 		 * would be on the page whatever scales it.
+		 *
+		 * `frameOnly` says the Controller paints nothing but its Frame, which
+		 * `image` is then asked for. Its colour filters are left for `image`
+		 * to set, since a Frame drawn from a filtered copy needs none. A Draw
+		 * Hook draws what it likes, so its context is always given them.
 		 */
-		apply(style: EffectiveStyle, m: Matrix, density: number) {
+		apply(
+			style: EffectiveStyle,
+			m: Matrix,
+			density: number,
+			frameOnly = false,
+		) {
 			if (!known || alpha !== style.alpha) {
 				alpha = style.alpha
 				context.globalAlpha = alpha
 			}
+			pending = undefined
 			if (native) {
 				const wanted = style.colours.length
 					? style.colours.map(cssFilter).join(' ')
 					: 'none'
-				if (!known || filter !== wanted) {
+				if (frameOnly && wanted !== 'none') {
+					pending = wanted
+				} else if (!known || filter !== wanted) {
 					filter = wanted
 					context.filter = wanted
 				}
@@ -233,7 +332,22 @@ export function createFilterApplier(context: CanvasRenderingContext2D) {
 		 * recoloured.
 		 */
 		image(url: string, loaded: LoadedImage): LoadedImage {
-			if (native || colours.length === 0) return loaded
+			if (native) {
+				if (pending === undefined) return loaded
+				const key = `${url} ${pending}`
+				const copy = steadyCopies.get(key) ?? steadyCopy(key, loaded, pending)
+				const wanted = copy ? 'none' : pending
+				if (!known || filter !== wanted) {
+					filter = wanted
+					context.filter = wanted
+				}
+				if (!copy) return loaded
+				// Drawn most recently, so the last to go
+				steadyCopies.delete(key)
+				steadyCopies.set(key, copy)
+				return copy
+			}
+			if (colours.length === 0) return loaded
 			const key = `${url} ${colours.map(cssFilter).join(' ')}`
 			const kept = copies.get(key)
 			copies.delete(key)

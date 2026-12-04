@@ -86,6 +86,15 @@ drawn as if it weren't there.
   `saturate` and `grayscale` (a number or a percentage). They're applied in
   order, then each carrier's after them, as the page filters an element and
   then the elements around it.
+- **A filter that stays the same is drawn once.** Drawing an image through
+  a canvas's filter costs the browser far more than drawing it plainly, and
+  it's filtered again every paint. So once a Frame's image has been drawn
+  with the same colour functions for 30 paints in a row, the Canvas Renderer
+  filters it into a copy, and paints the Sprite from that with no filter. A
+  filter that's animating changes sooner, and is drawn through the canvas's
+  filter as before. Up to 16 million pixels of copies are kept (64MB), the
+  ones drawn longest ago going first, and an image over 4 million pixels is
+  never copied. A Sprite with a Draw Hook isn't painted from a copy.
 - **`drop-shadow`**: an offset, a blur if you like, and a colour if you like,
   with lengths in `px`. Without a colour it's black. A canvas casts one
   shadow, so only the first `drop-shadow` is drawn, and any after it is a
