@@ -43,6 +43,7 @@ class Scene<C extends AnyController = AnyController> {
 	getSolidControllerRects(): Rect[]
 	resolveAsset(url: string): string
 	isActive(): boolean
+	nextRefresh(job: () => void): () => void
 	setWidth(width: number): void
 	destroy(): void
 }
@@ -65,6 +66,10 @@ One running game world. It starts as soon as it's made. See
   Tick: where the solids were as it started. Outside a Tick it's the same
   as `getSolidControllerRects`. The list is shared: don't change it.
 - `isActive` is false while it's loading or a Modal is up.
+- `nextRefresh` runs a job on the screen's next Refresh, as
+  `requestAnimationFrame` does, or, asked during a Tick on the display Tick
+  clock, at the end of the Refresh that Tick's in. It returns a function that
+  calls the job off. See [the Tick clock](/guide/scenes#the-tick-clock).
 - `destroy` stops it for good. Its Renderer calls it when it's unmounted.
 - `setup`, `load` and `preloadAssets` are public too, but the Scene runs
   them itself as it starts. `createCanvas` makes the `canvas` signal's
@@ -87,6 +92,7 @@ interface SceneOptions {
 	cameraLayer?: boolean // false
 	standbyFrames?: boolean // false
 	frameClock?: 'tick' | 'display' // 'tick'
+	tickClock?: 'timer' | 'display' // 'timer'
 	skipChildren?: boolean // false
 	volatile?: boolean // false
 	checkSignals?: boolean // false
