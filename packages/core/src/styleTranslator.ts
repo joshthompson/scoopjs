@@ -7,8 +7,13 @@
  */
 import type { JSX } from 'solid-js'
 import type { AnyController } from './Controller'
+import { partsOf } from './controllerParts'
 import { absent, angle, length } from './cssValues'
-import { unreadablePlacement, unsupportedTransforms } from './geometry'
+import {
+	type Placement,
+	unreadablePlacement,
+	unsupportedTransforms,
+} from './geometry'
 
 /** The `filter` functions that recolour, which a canvas draws. */
 const colourFilterNames = [
@@ -288,6 +293,143 @@ export function translateStyle(
 }
 
 /**
+ * A Controller's own `style` as it is now, with what a canvas makes of it:
+ * what `ownStyle` gives.
+ */
+export interface OwnStyle {
+	/** The style itself, as its Sprite's `style` gives it. Not to be changed. */
+	style: Record<string, unknown>
+	translated: TranslatedStyle
+	/** Whether none of it is a Canvas Issue. */
+	clean: boolean
+	/**
+	 * Whether it says nothing about where the Sprite is drawn: no
+	 * `transform`, `translate` or `transform-origin`.
+	 */
+	unplaced: boolean
+	/** What `spriteTransform` last made of it, for it to keep here. */
+	placement?: Placement
+}
+
+const placed = (css: Record<string, unknown>) =>
+	typeof css.transform === 'string' ||
+	typeof css.translate === 'string' ||
+	typeof css['transform-origin'] === 'string'
+
+function readStyle(style: JSX.CSSProperties | undefined): OwnStyle {
+	const css = (style ?? {}) as Record<string, unknown>
+	const translated = translateStyle(style)
+	return {
+		style: css,
+		translated,
+		clean:
+			translated.untranslatable.length === 0 &&
+			translated.unsupportedFilters.length === 0 &&
+			translated.unsupportedTransforms.length === 0 &&
+			translated.unreadable.length === 0,
+		unplaced: !placed(css),
+	}
+}
+
+// Made the first time it's wanted, not as this file loads: it and
+// `geometry` use each other, so neither can count on the other being ready.
+let plain: OwnStyle | undefined
+
+/** What every Controller without a style has, shared between them. */
+const noStyle = () => {
+	plain ??= readStyle(undefined)
+	return plain
+}
+
+/**
+ * One of the two styles a Controller's is made from, as it was when it was
+ * last read: its keys and values, in order.
+ */
+interface Seen {
+	keys: string[]
+	values: unknown[]
+}
+
+const nothingSeen: Seen = { keys: [], values: [] }
+
+/**
+ * Whether `style` is still what was seen: the same keys, in the same order,
+ * with the same values. A style a game changes in place is told apart, as
+ * well as one it makes afresh each time.
+ */
+function unchanged(style: object | null | undefined, seen: Seen) {
+	const { keys, values } = seen
+	if (style === null || style === undefined) return keys.length === 0
+	let i = 0
+	for (const key in style) {
+		if (keys[i] !== key) return false
+		if (values[i] !== (style as Record<string, unknown>)[key]) return false
+		i++
+	}
+	return i === keys.length
+}
+
+function see(style: object | null | undefined): Seen {
+	if (style === null || style === undefined) return nothingSeen
+	const keys: string[] = []
+	const values: unknown[] = []
+	for (const key in style) {
+		keys.push(key)
+		values.push((style as Record<string, unknown>)[key])
+	}
+	return keys.length === 0 ? nothingSeen : { keys, values }
+}
+
+/** What a Controller's style was when last read, and what was made of it. */
+interface Read {
+	fixed: Seen
+	moving: Seen
+	own: OwnStyle
+}
+
+// For a Controller a game built by hand, which has nowhere of its own to
+// keep it
+const readByHand = new WeakMap<AnyController, Read>()
+
+/**
+ * A Controller's own `style`, translated. Reading one costs a paint far more
+ * than anything else it does for a Sprite, and it's wanted several times a
+ * paint, so it's only read again once the style has changed: until then
+ * this gives what it gave before. The style is still asked for every time,
+ * so whatever follows its signals still does.
+ */
+export function ownStyle(controller: AnyController): OwnStyle {
+	// The two it's made from, where `createController` made it, which saves
+	// its Sprite putting them together to be told they haven't changed
+	const parts = partsOf<Read>(controller)
+	const fixed = parts ? parts.options.style : undefined
+	const moving = parts ? parts.data.style?.() : controller.sprite().style
+	const last = parts ? parts.style : readByHand.get(controller)
+	if (last) {
+		if (unchanged(fixed, last.fixed) && unchanged(moving, last.moving)) {
+			return last.own
+		}
+	} else if (
+		(fixed === undefined || fixed === null) &&
+		(moving === undefined || moving === null)
+	) {
+		// Most have no style at all, and never do
+		return noStyle()
+	}
+	const seenFixed = see(fixed)
+	const seenMoving = see(moving)
+	const own =
+		seenFixed === nothingSeen && seenMoving === nothingSeen
+			? noStyle()
+			: // Put together as its Sprite's `style` does
+				readStyle(parts ? { ...fixed, ...moving } : moving)
+	const read = { fixed: seenFixed, moving: seenMoving, own }
+	if (parts) parts.style = read
+	else readByHand.set(controller, read)
+	return own
+}
+
+/**
  * The style a Controller is drawn with, carriers and all, whichever Renderer
  * draws it: the Canvas Renderer paints with it, and the Pointer Pick leaves
  * out what it hides.
@@ -330,23 +472,33 @@ export function effectiveStyle(controller: AnyController): EffectiveStyle {
 	let alpha = 1
 	let visible: boolean | undefined
 	let removed = false
-	const colours: ColourFilter[] = []
+	let colours = noColours
 	let shadow: Shadow | undefined
 	let pixelated: boolean | undefined
+	let styled = false
 	for (
 		let level: AnyController | undefined = controller;
 		level;
 		level = level.carrier()
 	) {
-		const own = translateStyle(level.sprite().style)
+		const read = ownStyle(level)
+		if (read === plain) continue
+		styled = true
+		const own = read.translated
 		alpha *= own.alpha
 		// The nearest that says, itself first
 		visible ??= own.visible
 		removed ||= own.removed
-		colours.push(...own.colours)
+		if (own.colours.length) {
+			// Only a list of its own once there's more than one to put together
+			colours =
+				colours.length === 0 ? own.colours : [...colours, ...own.colours]
+		}
 		shadow ??= own.shadow
 		pixelated ??= own.pixelated
 	}
+	// Most have no style, nor a carrier with one
+	if (!styled) return unstyled
 	return {
 		alpha,
 		hidden: removed || visible === false,
@@ -354,4 +506,15 @@ export function effectiveStyle(controller: AnyController): EffectiveStyle {
 		shadow,
 		pixelated: pixelated ?? false,
 	}
+}
+
+const noColours: ColourFilter[] = []
+
+/** How a Controller with no style to go by is drawn, shared between them. */
+const unstyled: EffectiveStyle = {
+	alpha: 1,
+	hidden: false,
+	colours: noColours,
+	shadow: undefined,
+	pixelated: false,
 }

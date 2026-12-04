@@ -30,6 +30,25 @@ export function parseFrame(frame: string): ParsedFrame {
 	return { url, x, y, width, height }
 }
 
+// Frames as they've been read already. A game shows the same few over and
+// over, so the Canvas Renderer, which wants one for every Sprite it paints,
+// reads each once.
+const parsedFrames = new Map<string, ParsedFrame>()
+// How many are kept: more than any game shows at once. One that writes its
+// Frames afresh as it goes would otherwise fill it for ever.
+const keptFrames = 4096
+
+/** `parseFrame`, kept from one call to the next. Not to be changed. */
+export function parsedFrame(frame: string): ParsedFrame {
+	let parsed = parsedFrames.get(frame)
+	if (!parsed) {
+		if (parsedFrames.size >= keptFrames) parsedFrames.clear()
+		parsed = parseFrame(frame)
+		parsedFrames.set(frame, parsed)
+	}
+	return parsed
+}
+
 /**
  * How long each Frame shows for, in milliseconds, from a Sprite's
  * `frameInterval`, which can be a number or a signal of one: 100 without.
@@ -80,24 +99,22 @@ export function createFrameStepper(source: FrameSource): {
 	// When the next Frame is due, on `'display'`
 	let nextFrameAt: number | undefined
 
-	const advance = (steps: number) => {
-		if (!steps || !source.playing()) return
-		setStepped((prev) => (prev + steps) % source.frameCount())
-	}
-
 	const step = (frameStep: FrameStep) => {
 		// A newly set `frame` wins over this step, as the DOM Sprite's did
-		const frame = newFrame()
-		const jumped = frame !== undefined
+		const wanted = source.frame()
+		const controlled = typeof wanted === 'number'
+		const jumped = controlled && wanted !== taken
 		if (jumped) {
-			taken = frame
-			setStepped(frame)
+			taken = wanted
+			setStepped(wanted)
 		}
 		// No `frame` now: the one last taken is let go of, so setting it again
 		// jumps there again, as the DOM Sprite did whenever `frame` changed
-		else if (typeof source.frame() !== 'number') taken = undefined
-		const animating =
-			!frameStep.paused && source.playing() && source.frameCount() > 0
+		else if (!controlled) taken = undefined
+		// How many Frames there are, only asked of one that's playing
+		const count =
+			!frameStep.paused && source.playing() ? source.frameCount() : 0
+		const animating = count > 0
 
 		if ('now' in frameStep) {
 			// A step as soon as it starts, and then one whenever a Frame is due.
@@ -109,7 +126,7 @@ export function createFrameStepper(source: FrameSource): {
 				nextFrameAt === undefined
 					? now + source.frameInterval()
 					: Math.max(nextFrameAt + source.frameInterval(), now)
-			if (animating && !jumped) advance(1)
+			if (animating && !jumped) setStepped((prev) => (prev + 1) % count)
 			return
 		}
 
@@ -124,7 +141,7 @@ export function createFrameStepper(source: FrameSource): {
 		shown += frameStep.elapsed
 		const steps = Math.floor(shown / interval)
 		shown -= steps * interval
-		if (!jumped) advance(steps)
+		if (steps && !jumped) setStepped((prev) => (prev + steps) % count)
 	}
 
 	return { currentFrame, step }
