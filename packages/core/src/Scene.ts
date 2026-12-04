@@ -14,6 +14,7 @@ import { drawOrder } from './drawOrder'
 import { parseFrame } from './frames'
 import { drawnBox } from './geometry'
 import { effectiveStyle } from './styleTranslator'
+import { createTickClock } from './tickClock'
 import type { Rect, Vector } from './types'
 
 // biome-ignore lint/suspicious/noExplicitAny: a scene's props are the game's own
@@ -76,6 +77,18 @@ export interface SceneOptions {
 	 */
 	frameClock?: 'tick' | 'display'
 	/**
+	 * What the Scene's Ticks run on. `'timer'` (the default) is a timer of
+	 * their own, every `frameRate` ms. `'display'` is the screen's refresh:
+	 * each refresh runs the Ticks due by then, so they keep to real time, and
+	 * what they moved is drawn in the same refresh. For a `frameRate` that's a
+	 * whole number of refreshes (`1000 / 60`, on a 60 or 120 Hz screen) it
+	 * ticks on the same refreshes every time, and every Tick is seen; a timer
+	 * drifts against the screen, and some are drawn over before they're
+	 * shown (browsers also run a timer to the whole ms, so `1000 / 60` ticks
+	 * 62.5 times a second on one). It doesn't tick while the page is hidden.
+	 */
+	tickClock?: 'timer' | 'display'
+	/**
 	 * Has the Canvas Renderer read every Controller afresh every paint, and
 	 * ask the Asset Resolver for every image every paint, rather than follow
 	 * their signals: for a game whose Controllers' values change without a
@@ -103,8 +116,13 @@ export interface SceneOptions {
 }
 
 export class Scene<C extends AnyController = AnyController> {
+	/** The timer the Scene ticks on: 0 on the display Tick clock, which has none. */
 	interval: number
 	private animationFrame: number | undefined
+	/** Whether the Scene's in the middle of a refresh of the screen, ticking: see `nextRefresh`. */
+	private refreshing = false
+	/** What's to run at the end of this refresh: see `nextRefresh`. */
+	private refreshJobs: (() => void)[] = []
 	/** How long a tick is, in milliseconds. */
 	frameRate: number
 	/**
@@ -167,57 +185,77 @@ export class Scene<C extends AnyController = AnyController> {
 		// every single signal a controller sets. Nothing happens while the scene
 		// is off the screen: it carries on from where it was once it's back.
 		this.frameRate = this.options.frameRate ?? 40
-		this.interval = window.setInterval(
-			() =>
-				this.visible.get() &&
-				batch(() => {
-					const paused = !this.isActive()
-					if (!paused) {
-						// Where the solids are as the Tick starts, for every
-						// Controller they block: read once, and only while
-						// something asks.
-						this.inTick = true
-						this.tickSolids = this.solidsAsked
-							? this.getSolidControllerRects()
-							: undefined
-						this.solidsAsked = false
-						try {
-							for (const { controller } of this.controllers.get()) {
-								controller.onEnterFrame(this)
-							}
-						} finally {
-							this.inTick = false
-							this.tickSolids = undefined
-						}
-					}
-					// Frames step after everything's moved, so a Sprite changes
-					// Frame in the same update as it moves. Paused, they don't move
-					// on, but still jump to a `frame` a game sets.
-					if (this.options.frameClock !== 'display') {
-						// The same step for every one of them
-						const step = { elapsed: this.frameRate, paused }
+		const tick = () =>
+			batch(() => {
+				const paused = !this.isActive()
+				if (!paused) {
+					// Where the solids are as the Tick starts, for every
+					// Controller they block: read once, and only while
+					// something asks.
+					this.inTick = true
+					this.tickSolids = this.solidsAsked
+						? this.getSolidControllerRects()
+						: undefined
+					this.solidsAsked = false
+					try {
 						for (const { controller } of this.controllers.get()) {
-							controller.stepFrame(step)
+							controller.onEnterFrame(this)
 						}
+					} finally {
+						this.inTick = false
+						this.tickSolids = undefined
 					}
-					for (const ticker of this.tickers) ticker()
-					this.options.afterEnterFrames?.({ $scene: this })
-				}),
-			this.frameRate,
-		)
+				}
+				// Frames step after everything's moved, so a Sprite changes
+				// Frame in the same update as it moves. Paused, they don't move
+				// on, but still jump to a `frame` a game sets.
+				if (this.options.frameClock !== 'display') {
+					// The same step for every one of them
+					const step = { elapsed: this.frameRate, paused }
+					for (const { controller } of this.controllers.get()) {
+						controller.stepFrame(step)
+					}
+				}
+				for (const ticker of this.tickers) ticker()
+				this.options.afterEnterFrames?.({ $scene: this })
+			})
+		const ticksOnDisplay = this.options.tickClock === 'display'
+		this.interval = ticksOnDisplay
+			? 0
+			: window.setInterval(() => this.visible.get() && tick(), this.frameRate)
 
-		// On the `'display'` frame clock, Frames step on the screen's refresh
-		// instead, all together just before the browser paints.
-		if (this.options.frameClock === 'display') {
+		// On the `'display'` Tick clock, Ticks run on the screen's refresh;
+		// on the `'display'` frame clock, Frames step on it. Either way, the
+		// Frames step after the Ticks, all together just before the browser
+		// paints, and then whatever's waiting to paint what they moved.
+		const framesOnDisplay = this.options.frameClock === 'display'
+		if (ticksOnDisplay || framesOnDisplay) {
+			const clock = createTickClock(this.frameRate)
 			const refresh = (now: number) => {
-				if (this.visible.get()) {
-					const paused = !this.isActive()
-					batch(() => {
-						const step = { now, paused }
-						for (const { controller } of this.controllers.get()) {
-							controller.stepFrame(step)
+				this.refreshing = true
+				try {
+					if (!this.visible.get()) {
+						// Off the screen it doesn't tick, nor catch up after
+						clock.reset()
+					} else {
+						if (ticksOnDisplay) {
+							for (let due = clock.due(now); due > 0; due--) tick()
 						}
-					})
+						if (framesOnDisplay) {
+							const paused = !this.isActive()
+							batch(() => {
+								const step = { now, paused }
+								for (const { controller } of this.controllers.get()) {
+									controller.stepFrame(step)
+								}
+							})
+						}
+					}
+				} finally {
+					this.refreshing = false
+					const jobs = this.refreshJobs
+					this.refreshJobs = []
+					for (const job of jobs) job()
 				}
 				this.animationFrame = requestAnimationFrame(refresh)
 			}
@@ -226,6 +264,25 @@ export class Scene<C extends AnyController = AnyController> {
 
 		// Run setup
 		this.setup()
+	}
+
+	/**
+	 * Runs `job` on the screen's next refresh, as `requestAnimationFrame`
+	 * does; or, asked in the middle of a refresh the Scene's ticking in (on
+	 * the display Tick clock), at the end of that one, after its Ticks, so
+	 * what they moved is drawn in the refresh they moved in, not the one
+	 * after. Returns what calls it off.
+	 */
+	nextRefresh(job: () => void): () => void {
+		if (this.refreshing) {
+			this.refreshJobs.push(job)
+			return () => {
+				const at = this.refreshJobs.indexOf(job)
+				if (at >= 0) this.refreshJobs.splice(at, 1)
+			}
+		}
+		const request = requestAnimationFrame(() => job())
+		return () => cancelAnimationFrame(request)
 	}
 
 	/** The image to show for `url`: see `SceneOptions.resolveAsset`. */
@@ -349,6 +406,7 @@ export class Scene<C extends AnyController = AnyController> {
 		if (this.animationFrame !== undefined) {
 			cancelAnimationFrame(this.animationFrame)
 		}
+		this.refreshJobs = []
 		this.tickers.clear()
 		this.disposeLookup()
 	}

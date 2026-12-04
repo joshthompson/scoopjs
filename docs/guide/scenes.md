@@ -22,7 +22,7 @@ element as `data-game-scene`, and named in [Canvas
 Issues](/renderers/canvas-issues) about the Scene.
 
 The Scene starts as soon as it's made: it runs `setup`, starts loading its
-images, and starts its timer.
+images, and starts ticking.
 
 ## Options
 
@@ -36,6 +36,7 @@ images, and starts its timer.
 | `images` | `string[]` | More images to preload, besides the Frames of the Controllers added in `setup`. See [Assets](/guide/assets). |
 | `assetOrder` | `(string \| string[])[]` | Controller types, front to back, for the draw order. See [Draw order](/guide/sprites-and-frames#draw-order). |
 | `resolveAsset` | `(url) => string` | The Asset Resolver: swaps an image URL for the one to show. See [Assets](/guide/assets#the-asset-resolver). |
+| `tickClock` | `'timer' \| 'display'` | What Ticks run on. `'timer'` unless given. See [below](#the-tick-clock). |
 | `frameClock` | `'tick' \| 'display'` | What Frames step on. `'tick'` unless given. See [below](#the-frame-clock). |
 | `cameraLayer` | `boolean` | DOM Renderer only: moves one layer by the camera, not every Sprite. See [DOM Renderer](/renderers/dom-renderer#cameralayer). |
 | `standbyFrames` | `boolean` | DOM Renderer only: keeps every image a Sprite switches between painted. See [DOM Renderer](/renderers/dom-renderer#standbyframes). |
@@ -46,7 +47,8 @@ images, and starts its timer.
 ## Ticks and the frame rate
 
 A **Tick** is one step of a Scene: each Controller moves, then every Ticker
-runs. The Scene runs one every `frameRate` milliseconds, on a timer.
+runs. The Scene runs one every `frameRate` milliseconds, on a timer unless
+it's on the [display Tick clock](#the-tick-clock).
 
 `frameRate` is a length, not a rate. The default, 40, is 25 Ticks a second.
 For 60 a second, give it `1000 / 60`.
@@ -77,6 +79,41 @@ up where it left off when it's back.
 A game that moves its Renderer about itself, such as one far out of view
 while a camera pans, can pass `runOffScreen` to the Renderer to keep it
 ticking.
+
+## The Tick clock
+
+The `tickClock` option says what the Scene's Ticks run on.
+
+- **`'timer'`** (the default): a timer of their own, every `frameRate`
+  milliseconds, whatever the screen's doing.
+- **`'display'`**: the screen's Refreshes, through `requestAnimationFrame`.
+  Each Refresh runs the Ticks that are due by then, and what they moved is
+  drawn in that same Refresh.
+
+A timer drifts against the screen, so now and then two Ticks land between
+one Refresh and the next, and the first is drawn over before it's ever
+shown; then a Refresh comes with no Tick at all, and shows the same picture
+again. Browsers also run a timer to the whole millisecond: given
+`1000 / 60`, Chrome ticks every 16 ms, 62.5 times a second.
+
+On the display clock, a `frameRate` that's a whole number of Refreshes
+ticks on the same Refreshes every time: `1000 / 60` ticks on every one at
+60 Hz and every other one at 120 Hz, and every Tick is shown. On any other
+screen (90 or 144 Hz, or 40 ms Ticks at 60 Hz) it still keeps to real
+time, carrying the time left over from one Refresh to the next, as the
+timer does on average.
+
+A Refresh that comes late catches up on the Ticks it missed, up to four,
+and lets the rest go: after a long stall the game slows for a moment
+rather than running a burst of Ticks. A browser doesn't refresh a page
+that's hidden, so on the display clock a Scene doesn't tick in a tab
+that's in the background, where a timer would still tick about once a
+second. Off the screen, as on the timer, it doesn't tick at all, and it
+doesn't catch up once it's back.
+
+A Renderer that paints the Scene itself, as the Canvas Renderer does, asks
+for its paint with `scene.nextRefresh(paint)`, which on the display clock
+runs it at the end of the Refresh the Tick's in, rather than in the next.
 
 ## The frame clock
 

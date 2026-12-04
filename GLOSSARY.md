@@ -33,6 +33,13 @@ _Avoid_: Tick (a Frame is a picture, not a moment)
 **Ticker**:
 Something run at the end of every Tick whether the Scene is paused or not, such as a Sprite stepping through its Frames.
 
+**Refresh**:
+One time the screen is drawn again, as `requestAnimationFrame` times it: 60 a second on most screens, 120 on some.
+_Avoid_: Frame (that's a Sprite's image)
+
+**Tick Clock**:
+What a Scene's Ticks run on: a timer of their own, or the screen's Refreshes.
+
 **Renderer**:
 What draws a Scene on the page. A Scene doesn't know which one draws it, and a game picks one by which it puts on the page.
 _Avoid_: Canvas (that's the `<canvas>` element), screen, viewport
