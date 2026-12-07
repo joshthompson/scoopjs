@@ -62,6 +62,10 @@ _Avoid_: Incompatibility, warning
 Of a Controller or a Scene: read afresh by the Canvas Renderer every paint, rather than when a signal it read changes.
 _Avoid_: Dirty, dynamic, untracked
 
+**Asleep**:
+Of a Controller, in a Scene with `sleepBeyond`: far enough outside what the camera sees that the Scene's Ticks pass it by, until the camera comes near.
+_Avoid_: Culled (that's painting), inactive, frozen, disabled
+
 **Pointer Pick**:
 Finding which Controllers a point on the screen lands on, by where they're drawn, topmost first.
 _Avoid_: Hit test (that's two Controllers overlapping)

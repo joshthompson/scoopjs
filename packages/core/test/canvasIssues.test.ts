@@ -270,6 +270,31 @@ describe('Canvas Issues', () => {
 			expect(scene.canvasIssues()).toEqual([])
 		})
 
+		it('a class its data gives, once it gives one, though nothing else changed', () => {
+			let given = ''
+			const a = createController<ControllerBaseType>({
+				frames: ['a.png'],
+				init: () => ({
+					id: 'a',
+					type: 'a',
+					x: () => 0,
+					y: () => 0,
+					width: () => 10,
+					height: () => 10,
+					class: () => given,
+				}),
+			})
+			const scene = paint([a])
+			expect(scene.canvasIssues()).toEqual([])
+			given = 'leafy'
+			// The next Tick paints again, and asks again
+			vi.advanceTimersByTime(10)
+			frames.run()
+			expect(scene.canvasIssues().map(({ feature }) => feature)).toEqual([
+				'class',
+			])
+		})
+
 		it('inner.style', () => {
 			const scene = paint([
 				sprite('a', { innerStyle: { 'background-size': 'contain' } }),

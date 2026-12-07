@@ -205,6 +205,45 @@ describe('frame stepping', () => {
 		s.destroy()
 	})
 
+	it('steps one given more Frames as it runs, and one given a frame', async () => {
+		const [more, setMore] = createSignal<string[]>()
+		const grows = createController<ControllerBaseType>({
+			frames: ['a.png'],
+			init: () => ({
+				id: 'grows',
+				type: 'still',
+				x: () => 0,
+				y: () => 0,
+				width: () => 10,
+				height: () => 10,
+				state: () => 'play',
+				frameInterval: () => 10,
+				frames: () => more() ?? ['a.png'],
+			}),
+		})
+		const [frame, setFrame] = createSignal<number>()
+		const told = createController<ControllerBaseType>({
+			init: () => ({
+				id: 'told',
+				type: 'still',
+				x: () => 0,
+				y: () => 0,
+				width: () => 10,
+				height: () => 10,
+				frame,
+			}),
+		})
+		const s = await scene([grows, told])
+		vi.advanceTimersByTime(30)
+		expect(grows.currentFrame()).toBe(0)
+		setMore(frames)
+		setFrame(3)
+		vi.advanceTimersByTime(20)
+		expect(grows.currentFrame()).toBe(2)
+		expect(told.currentFrame()).toBe(3)
+		s.destroy()
+	})
+
 	it('steps Attached Controllers along with their carrier', async () => {
 		const bus = animated('bus', { state: 'pause' })
 		const wheel = createConnectedController({

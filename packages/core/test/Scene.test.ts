@@ -1,6 +1,10 @@
 import { createEffect, createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { type ControllerBaseType, createController } from '../src/Controller'
+import {
+	type AnyController,
+	type ControllerBaseType,
+	createController,
+} from '../src/Controller'
 import { Scene } from '../src/Scene'
 
 /** A controller that moves one to the right every tick. */
@@ -50,6 +54,40 @@ describe('Scene', () => {
 		expect(a.data.x()).toBe(3)
 		expect(b.data.x()).toBe(3)
 		expect(a.age()).toBe(3)
+		s.destroy()
+	})
+
+	it('tells whatever follows age as each Controller ages, and only then', async () => {
+		const a = walker('a')
+		const b = walker('b')
+		const s = await scene(a, b)
+		vi.advanceTimersByTime(20)
+		// Followed only from here, after it's aged untracked
+		const ages: number[] = []
+		const stop = createRoot((dispose) => {
+			createEffect(() => ages.push(a.age()))
+			return dispose
+		})
+		// Read during the Tick, before and after it ages, as it always was
+		const seenByB: number[] = []
+		const seen = createController<ControllerBaseType>({
+			init: () => ({
+				id: 'seer',
+				type: 'seer',
+				x: () => 0,
+				y: () => 0,
+				width: () => 1,
+				height: () => 1,
+			}),
+			onEnterFrame: () => seenByB.push(a.age()),
+		})
+		s.removeController('b')
+		s.addController(seen, b)
+		vi.advanceTimersByTime(30)
+		expect(ages).toEqual([2, 3, 4, 5])
+		expect(seenByB).toEqual([3, 4, 5])
+		expect(b.age()).toBe(5)
+		stop()
 		s.destroy()
 	})
 
@@ -105,6 +143,40 @@ describe('Scene', () => {
 		expect(s.getAllControllers()).toEqual([carrier, arm, hand])
 		expect(s.getControllerById('hand')).toBe(hand)
 		expect(s.getControllersByType('walker')).toEqual([carrier, arm, hand])
+		s.destroy()
+	})
+
+	it('finds a part attached once the carrier is in the Scene', async () => {
+		const carrier = walker('carrier')
+		const arm = walker('arm')
+		const s = await scene(carrier)
+		const seen: number[] = []
+		createRoot(() =>
+			createEffect(() => seen.push(s.getAllControllers().length)),
+		)
+		carrier.attach(arm)
+		arm.attach(walker('hand'))
+		expect(s.getAllControllers().map(({ id }) => id)).toEqual([
+			'carrier',
+			'arm',
+			'hand',
+		])
+		expect(seen).toEqual([1, 2, 3])
+		s.destroy()
+	})
+
+	it('finds a part attached to a Controller built by hand, its own way', async () => {
+		const [parts, setParts] = createSignal<AnyController[]>([])
+		const byHand = {
+			id: 'by-hand',
+			type: 'by-hand',
+			setGame: () => {},
+			childControllers: parts,
+			carrier: () => undefined,
+		} as unknown as AnyController
+		const s = await scene(byHand as ReturnType<typeof walker>)
+		setParts([walker('part')])
+		expect(s.getControllerById('part')?.id).toBe('part')
 		s.destroy()
 	})
 

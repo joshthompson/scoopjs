@@ -38,6 +38,7 @@ images, and starts ticking.
 | `resolveAsset` | `(url) => string` | The Asset Resolver: swaps an image URL for the one to show. See [Assets](/guide/assets#the-asset-resolver). |
 | `tickClock` | `'timer' \| 'display'` | What Ticks run on. `'timer'` unless given. See [below](#the-tick-clock). |
 | `frameClock` | `'tick' \| 'display'` | What Frames step on. `'tick'` unless given. See [below](#the-frame-clock). |
+| `sleepBeyond` | `number` | Lets Controllers sleep while they're this far outside what the camera sees, so a Tick costs what's near the camera. None sleep unless given. See [below](#sleeping-far-from-the-camera). |
 | `cameraLayer` | `boolean` | DOM Renderer only: moves one layer by the camera, not every Sprite. See [DOM Renderer](/renderers/dom-renderer#cameralayer). |
 | `standbyFrames` | `boolean` | DOM Renderer only: keeps every image a Sprite switches between painted. See [DOM Renderer](/renderers/dom-renderer#standbyframes). |
 | `skipChildren` | `boolean` | For benchmarking only: neither Renderer draws any Sprite's `children`. Don't ship a game with it on. |
@@ -55,10 +56,11 @@ For 60 a second, give it `1000 / 60`.
 
 On each Tick, in one Solid `batch`:
 
-1. Unless the Scene is paused, every Controller's `onEnterFrame` runs, in
-   the order they were added, each Controller's Attached Controllers straight
-   after it.
-2. Every Controller's Frame steps on (on the `'tick'` frame clock).
+1. Unless the Scene is paused, every awake Controller's `onEnterFrame`
+   runs, in the order they were added, each Controller's Attached
+   Controllers straight after it. Every one is awake unless the Scene
+   lets them [sleep](#sleeping-far-from-the-camera).
+2. Every awake Controller's Frame steps on (on the `'tick'` frame clock).
 3. Every Ticker runs.
 4. `afterEnterFrames` runs.
 
@@ -168,6 +170,65 @@ const scene = new Scene('level', {
 `scene.setWidth(width)` changes the view's width, and the Renderer's with it.
 The name `canvas` is older than the Canvas Renderer: it has nothing to do
 with a `<canvas>` element.
+
+## Sleeping far from the camera
+
+Every Controller in a Scene runs every Tick, wherever it is. On a long
+level that's most of what a Tick costs: 5,000 Controllers, most of them
+scenery, cost around 0.3 ms a Tick on a laptop, and several times that on
+a phone, though only a few dozen are anywhere near the screen. With
+`sleepBeyond`, the same level's Tick costs a few microseconds.
+
+With `sleepBeyond`, a Controller that far outside what the camera sees,
+in the Scene's pixels, is **asleep**: the Scene passes it by, as though it
+were paused for it alone.
+
+```ts
+const scene = new Scene('level', {
+	width: 960,
+	height: 540,
+	sleepBeyond: 300,
+})
+```
+
+While it's asleep, a Controller:
+
+- doesn't run its `onEnterFrame`, nor do its Attached Controllers;
+- doesn't age: `$age` carries on from where it was once it wakes;
+- doesn't step its Frames, nor do its Attached Controllers.
+
+It's still in the Scene in every other way: the lookups find it, it's
+still solid to Controllers that solids block, and it's drawn if it's on
+the screen.
+
+It wakes as soon as the camera comes within `sleepBeyond` of it, or it
+comes within that of the camera, at the start of the next Tick. It falls
+asleep a little further out than that, and within a few Ticks of going
+there, so one at the edge doesn't keep waking and falling asleep. A
+Controller added far from the camera is asleep from the start, and never
+runs until the camera comes near.
+
+Where a Controller is, for sleeping, is its `x`, `y`, `width` and
+`height`, moved by its `parallax`. Its style can draw it further out than
+that (a `translate`, a rotation, a scale) and so can its Attached
+Controllers: give a `sleepBeyond` that covers how far, so that nothing is
+seen asleep.
+
+A Controller that has to keep going out of sight, such as a rival in a
+race or a timer, says `sleeps: false`. Then it runs every Tick, however
+far off it is.
+
+Sleeping costs little itself. Those asleep are kept by where they are, so
+only those near the camera are looked at as it moves, and one that
+something else moves is looked at again. A
+[volatile](/renderers/canvas-renderer#following-signals) Controller,
+whose position can change without a signal, has to be looked at every
+Tick, as does one with `parallax`, which moves with the camera: that
+costs about what ticking a still Controller does, so sleeping saves those
+only their `onEnterFrame` and their Frames. In a volatile Scene the level
+above ticks in about a third of the time, not a hundredth. With every
+Controller near the camera, none of them asleep, a Tick costs about 15%
+more than without `sleepBeyond`.
 
 ## Controllers
 

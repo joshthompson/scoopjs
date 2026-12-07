@@ -5,14 +5,17 @@ import {
 	batch,
 	createMemo,
 	createRoot,
+	untrack,
 } from 'solid-js'
 import type { AnyController } from './Controller'
 import { type ObjectSignal, createObjectSignal } from './ObjectSignal'
 import { type CanvasIssue, canvasIssuesOf } from './canvasIssues'
 import type { Canvas, CanvasControllers } from './components/DomRenderer'
+import { attachments, partsOf as recordedParts } from './controllerParts'
 import { drawOrder } from './drawOrder'
 import { parseFrame } from './frames'
 import { drawnBox } from './geometry'
+import { type Sleep, createSleep } from './sleep'
 import { effectiveStyle } from './styleTranslator'
 import { createTickClock } from './tickClock'
 import type { Rect, Vector } from './types'
@@ -28,9 +31,16 @@ export type SceneComponent<T extends {} = any> = Component<
 /**
  * Every Controller attached to `carrier`, however deep: a hand on an arm on
  * a runner is the runner's part too. Each straight after what carries it.
+ *
+ * Read for the Scene's lookup, which follows `attachments` to hear of a
+ * part attached to anything `createController` made, and follows only the
+ * parts of a Controller a game built by hand, which may attach its own way.
  */
 function partsOf(carrier: AnyController, into: AnyController[] = []) {
-	for (const part of carrier.childControllers()) {
+	const parts = recordedParts(carrier)
+		? untrack(carrier.childControllers)
+		: carrier.childControllers()
+	for (const part of parts) {
 		into.push(part)
 		partsOf(part, into)
 	}
@@ -106,6 +116,17 @@ export interface SceneOptions {
 	 */
 	checkSignals?: boolean
 	/**
+	 * Lets Controllers sleep while they're this far outside what the camera
+	 * sees, in the Scene's pixels: their `onEnterFrame` doesn't run, they
+	 * don't age, and their Frames don't step, until the camera comes within
+	 * this of them again. What a Tick costs is then what's near the camera,
+	 * not the whole Scene. Where a Controller is, for this, is its `x`, `y`,
+	 * `width` and `height`, so allow for whatever its style or its parts
+	 * draw past that. A Controller's own `sleeps: false` keeps it awake
+	 * however far off it goes. Without it, none sleep.
+	 */
+	sleepBeyond?: number
+	/**
 	 * For benchmarking only: draws no Sprite's `children`, under either
 	 * Renderer, and the Canvas Renderer doesn't report them. The two Renderers
 	 * then draw the same Frames and nothing else, so comparing them compares
@@ -143,6 +164,8 @@ export class Scene<C extends AnyController = AnyController> {
 		byType: Map<string, AnyController[]>
 	}>
 	private disposeLookup: () => void
+	/** Who's asleep, in a Scene with `sleepBeyond`. */
+	private sleep: Sleep | undefined
 	loading = createObjectSignal(false)
 	/** Whether any of the scene is on the screen, as its Renderer sees it. */
 	visible = createObjectSignal(true)
@@ -162,6 +185,7 @@ export class Scene<C extends AnyController = AnyController> {
 			dispose,
 			memo: createMemo(() => {
 				const all = this.controllers.get().map(({ controller }) => controller)
+				attachments()
 				// Every top one first, then each one's parts
 				const tops = all.length
 				for (let i = 0; i < tops; i++) partsOf(all[i], all)
@@ -179,6 +203,9 @@ export class Scene<C extends AnyController = AnyController> {
 		}))
 		this.lookup = lookup.memo
 		this.disposeLookup = lookup.dispose
+		if (this.options.sleepBeyond !== undefined) {
+			this.sleep = createSleep(this)
+		}
 
 		// Setup onEnterFrame functions for controllers. Batched, so the page
 		// updates once a tick with everything that moved, rather than after
@@ -188,6 +215,8 @@ export class Scene<C extends AnyController = AnyController> {
 		const tick = () =>
 			batch(() => {
 				const paused = !this.isActive()
+				// Who's awake, in a Scene where they can sleep
+				const awake = this.sleep?.tick()
 				if (!paused) {
 					// Where the solids are as the Tick starts, for every
 					// Controller they block: read once, and only while
@@ -198,7 +227,7 @@ export class Scene<C extends AnyController = AnyController> {
 						: undefined
 					this.solidsAsked = false
 					try {
-						for (const { controller } of this.controllers.get()) {
+						for (const { controller } of awake ?? this.controllers.get()) {
 							controller.onEnterFrame(this)
 						}
 					} finally {
@@ -212,7 +241,7 @@ export class Scene<C extends AnyController = AnyController> {
 				if (this.options.frameClock !== 'display') {
 					// The same step for every one of them
 					const step = { elapsed: this.frameRate, paused }
-					for (const { controller } of this.controllers.get()) {
+					for (const { controller } of this.ticking()) {
 						controller.stepFrame(step)
 					}
 				}
@@ -245,7 +274,7 @@ export class Scene<C extends AnyController = AnyController> {
 							const paused = !this.isActive()
 							batch(() => {
 								const step = { now, paused }
-								for (const { controller } of this.controllers.get()) {
+								for (const { controller } of this.ticking()) {
 									controller.stepFrame(step)
 								}
 							})
@@ -283,6 +312,11 @@ export class Scene<C extends AnyController = AnyController> {
 		}
 		const request = requestAnimationFrame(() => job())
 		return () => cancelAnimationFrame(request)
+	}
+
+	/** The Controllers to tick: those awake, in a Scene where they can sleep. */
+	private ticking(): readonly { controller: AnyController }[] {
+		return this.sleep ? this.sleep.awake() : this.controllers.get()
 	}
 
 	/** The image to show for `url`: see `SceneOptions.resolveAsset`. */
@@ -409,6 +443,7 @@ export class Scene<C extends AnyController = AnyController> {
 		this.refreshJobs = []
 		this.tickers.clear()
 		this.disposeLookup()
+		this.sleep?.dispose()
 	}
 
 	setWidth(width: number) {
