@@ -1814,6 +1814,131 @@ describe('the Canvas Renderer paints', () => {
 		})
 	})
 
+	describe('nothing of those asleep, in a Scene that sleeps them', () => {
+		function repaint(ctx: RecordingContext) {
+			ctx.reset()
+			vi.advanceTimersByTime(10)
+			frames.run()
+		}
+
+		/** A Sprite at `x`, a signal, that counts how often it's read. */
+		function counted(
+			id: string,
+			x: number,
+			options: { volatile?: boolean; at?: { x: number } } = {},
+		) {
+			const [atX, setX] = createSignal(x)
+			let reads = 0
+			const controller = createController<ControllerBaseType>({
+				frames: [`${id}.png`],
+				volatile: options.volatile,
+				init: () => ({
+					id,
+					type: id,
+					x: () => (options.at ? options.at.x : atX()),
+					y: () => 0,
+					width: () => 10,
+					height: () => 10,
+					style: () => {
+						reads++
+						return {}
+					},
+				}),
+			})
+			return Object.assign(controller, { setX, reads: () => reads })
+		}
+
+		const xs = (ctx: RecordingContext) =>
+			ctx.draws.map((d) => [d.image, d.state.transform.e])
+
+		it('neither reads nor paints one asleep, and paints it where it is once it wakes', () => {
+			loadAll('near', 'far')
+			const near = counted('near', 0)
+			const far = counted('far', 1000)
+			const { ctx } = paint([near, far], { sleepBeyond: 50 })
+			repaint(ctx)
+			const reads = far.reads()
+			// Moved, but still far off: still asleep, so not read
+			far.setX(900)
+			repaint(ctx)
+			repaint(ctx)
+			expect(far.reads()).toBe(reads)
+			expect(xs(ctx)).toEqual([['near.png', 0]])
+			// Moved into view: woken, read and painted there
+			far.setX(40)
+			repaint(ctx)
+			expect(xs(ctx)).toEqual([
+				['near.png', 0],
+				['far.png', 40],
+			])
+		})
+
+		it('neither reads one asleep that changes every paint, nor its parts', () => {
+			loadAll('runner', 'hat')
+			const runner = counted('runner', 0)
+			const hat = counted('hat', 0)
+			runner.attach(hat)
+			const { ctx, scene } = paint([runner], { sleepBeyond: 50 })
+			// Restless on the screen: moved every Tick, a step at a time
+			scene.tickers.add(() => {
+				runner.setX((x) => x + 1)
+				hat.setX((x) => x + 1)
+			})
+			for (let i = 0; i < 4; i++) repaint(ctx)
+			expect(xs(ctx).length).toBe(2)
+			// Then gone far off, still moving: asleep within a few Ticks
+			runner.setX(2000)
+			hat.setX(2000)
+			for (let i = 0; i < 10; i++) repaint(ctx)
+			const reads = [runner.reads(), hat.reads()]
+			for (let i = 0; i < 5; i++) repaint(ctx)
+			expect([runner.reads(), hat.reads()]).toEqual(reads)
+			expect(scene.isAsleep(hat)).toBe(true)
+		})
+
+		it('nor one asleep that changes without a signal, until it comes near', () => {
+			loadAll('drifter')
+			const at = { x: 1000 }
+			const drifter = counted('drifter', 0, { volatile: true, at })
+			const { ctx } = paint([drifter], { sleepBeyond: 50 })
+			repaint(ctx)
+			const reads = drifter.reads()
+			repaint(ctx)
+			repaint(ctx)
+			expect(drifter.reads()).toBe(reads)
+			at.x = 30
+			repaint(ctx)
+			expect(xs(ctx)).toEqual([['drifter.png', 30]])
+		})
+
+		it('nor one added asleep, till it comes near', () => {
+			loadAll('near', 'late')
+			const { ctx, scene } = paint([counted('near', 0)], { sleepBeyond: 50 })
+			repaint(ctx)
+			const late = counted('late', 1000)
+			scene.addController(late)
+			repaint(ctx)
+			repaint(ctx)
+			expect(late.reads()).toBe(0)
+			late.setX(60)
+			repaint(ctx)
+			expect(xs(ctx)).toEqual([
+				['near.png', 0],
+				['late.png', 60],
+			])
+		})
+
+		it('but reads and paints them all in a Scene that sleeps none', () => {
+			loadAll('far')
+			const far = counted('far', 1000, { volatile: true })
+			const { ctx } = paint([far])
+			repaint(ctx)
+			const reads = far.reads()
+			repaint(ctx)
+			expect(far.reads()).toBeGreaterThan(reads)
+		})
+	})
+
 	describe('following signals, as the DOM Renderer does', () => {
 		function repaint(ctx: RecordingContext) {
 			ctx.reset()

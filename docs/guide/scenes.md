@@ -38,7 +38,7 @@ images, and starts ticking.
 | `resolveAsset` | `(url) => string` | The Asset Resolver: swaps an image URL for the one to show. See [Assets](/guide/assets#the-asset-resolver). |
 | `tickClock` | `'timer' \| 'display'` | What Ticks run on. `'timer'` unless given. See [below](#the-tick-clock). |
 | `frameClock` | `'tick' \| 'display'` | What Frames step on. `'tick'` unless given. See [below](#the-frame-clock). |
-| `sleepBeyond` | `number` | Lets Controllers sleep while they're this far outside what the camera sees, so a Tick costs what's near the camera. None sleep unless given. See [below](#sleeping-far-from-the-camera). |
+| `sleepBeyond` | `number` | Lets Controllers sleep while they're this far outside what the camera sees, so a Tick and a paint cost what's near the camera. None sleep unless given. See [below](#sleeping-far-from-the-camera). |
 | `cameraLayer` | `boolean` | DOM Renderer only: moves one layer by the camera, not every Sprite. See [DOM Renderer](/renderers/dom-renderer#cameralayer). |
 | `standbyFrames` | `boolean` | DOM Renderer only: keeps every image a Sprite switches between painted. See [DOM Renderer](/renderers/dom-renderer#standbyframes). |
 | `skipChildren` | `boolean` | For benchmarking only: neither Renderer draws any Sprite's `children`. Don't ship a game with it on. |
@@ -173,11 +173,12 @@ with a `<canvas>` element.
 
 ## Sleeping far from the camera
 
-Every Controller in a Scene runs every Tick, wherever it is. On a long
-level that's most of what a Tick costs: 5,000 Controllers, most of them
-scenery, cost around 0.3 ms a Tick on a laptop, and several times that on
-a phone, though only a few dozen are anywhere near the screen. With
-`sleepBeyond`, the same level's Tick costs a few microseconds.
+Every Controller in a Scene runs every Tick, wherever it is, and the
+Canvas Renderer looks at every one each time it paints. On a long level
+that's most of what a frame costs: 5,000 Controllers, most of them
+scenery, cost over 2 ms a Tick and paint on a laptop, and several times
+that on a phone, though only a few dozen are anywhere near the screen.
+With `sleepBeyond`, the same level costs about a tenth of a millisecond.
 
 With `sleepBeyond`, a Controller that far outside what the camera sees,
 in the Scene's pixels, is **asleep**: the Scene passes it by, as though it
@@ -195,11 +196,14 @@ While it's asleep, a Controller:
 
 - doesn't run its `onEnterFrame`, nor do its Attached Controllers;
 - doesn't age: `$age` carries on from where it was once it wakes;
-- doesn't step its Frames, nor do its Attached Controllers.
+- doesn't step its Frames, nor do its Attached Controllers;
+- isn't read or painted by the Canvas Renderer, nor are its Attached
+  Controllers: it's further off the screen than it reaches. Whatever
+  changed while it slept is read once it wakes.
 
-It's still in the Scene in every other way: the lookups find it, it's
-still solid to Controllers that solids block, and it's drawn if it's on
-the screen.
+It's still in the Scene in every other way: the lookups find it, and it's
+still solid to Controllers that solids block. `scene.isAsleep(controller)`
+says whether one is.
 
 It wakes as soon as the camera comes within `sleepBeyond` of it, or it
 comes within that of the camera, at the start of the next Tick. It falls
@@ -210,13 +214,24 @@ runs until the camera comes near.
 
 Where a Controller is, for sleeping, is its `x`, `y`, `width` and
 `height`, moved by its `parallax`. Its style can draw it further out than
-that (a `translate`, a rotation, a scale) and so can its Attached
-Controllers: give a `sleepBeyond` that covers how far, so that nothing is
-seen asleep.
+that (a `translate`, a rotation, a scale), and so can its Draw Hook and its
+Attached Controllers. Who's asleep is worked out as a Tick starts, so the
+camera can move a Tick's worth before it paints, or a few Ticks' worth on
+the [display Tick clock](#the-tick-clock) catching up. Give a
+`sleepBeyond` that covers all of that, so that nothing on the screen is
+asleep.
 
 A Controller that has to keep going out of sight, such as a rival in a
 race or a timer, says `sleeps: false`. Then it runs every Tick, however
-far off it is.
+far off it is. So should one that's only moved by its own `onEnterFrame`
+copying where something is from the game's own state: asleep, it doesn't
+move, so it doesn't wake as what it shows comes near. Giving its `x` and
+`y` as signals of that state instead lets it sleep.
+
+A Controller that draws nothing (no Frames, Draw Hook, `children` or
+Attached Controllers) never sleeps, since where it is says nothing about
+whether it's seen. That's usually the game's own Controller, at 0, 0 and
+no size, running the game every Tick.
 
 Sleeping costs little itself. Those asleep are kept by where they are, so
 only those near the camera are looked at as it moves, and one that

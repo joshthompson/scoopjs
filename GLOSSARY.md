@@ -63,7 +63,7 @@ Of a Controller or a Scene: read afresh by the Canvas Renderer every paint, rath
 _Avoid_: Dirty, dynamic, untracked
 
 **Asleep**:
-Of a Controller, in a Scene with `sleepBeyond`: far enough outside what the camera sees that the Scene's Ticks pass it by, until the camera comes near.
+Of a Controller, in a Scene with `sleepBeyond`: far enough outside what the camera sees that the Scene's Ticks and the Canvas Renderer's paints pass it by, until the camera comes near.
 _Avoid_: Culled (that's painting), inactive, frozen, disabled
 
 **Pointer Pick**:

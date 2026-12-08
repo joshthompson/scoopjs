@@ -3,8 +3,13 @@
  * camera sees, in a Scene with `sleepBeyond`, that its Ticks pass them by.
  * One asleep doesn't run its `onEnterFrame` (nor its Attached Controllers
  * theirs), doesn't age, and doesn't step its Frames, as though the Scene
- * were paused for it alone. It's still in the Scene in every other way:
- * found by its id and type, solid, and drawn if it's on the screen.
+ * were paused for it alone; nor does the Canvas Renderer read or paint it,
+ * since it's further off the screen than it reaches. It's still in the
+ * Scene in every other way: found by its id and type, and solid.
+ *
+ * One that draws nothing never sleeps: it has no Frames, Draw Hook,
+ * children or Attached Controllers, so where it is says nothing about
+ * whether it's seen. That's a game's own Controller, running the game.
  *
  * Finding who's near the camera mustn't cost a pass over every Controller
  * each Tick, or it would cost much of what sleeping saves. So those asleep
@@ -76,6 +81,16 @@ export interface Sleep {
 	tick: () => readonly { controller: AnyController }[]
 	/** Those awake as of the last `tick()`. */
 	awake: () => readonly { controller: AnyController }[]
+	/** Whether one the Scene lists, not one attached to another, is asleep. */
+	isAsleep: (controller: AnyController) => boolean
+	/** A count that goes up whenever anyone falls asleep, wakes, comes or goes. */
+	changes: () => number
+	/**
+	 * Those the Scene lists that have fallen asleep or woken since the count
+	 * was `since`; or `undefined` if Controllers have come or gone since, or
+	 * it's too long ago to say, when everyone has to be looked at.
+	 */
+	changedSince: (since: number) => readonly AnyController[] | undefined
 	dispose: () => void
 }
 
@@ -84,12 +99,39 @@ const cellOf = (at: number) =>
 const keyOf = (column: number, row: number) =>
 	(column + MOST_CELLS) * 2 * MOST_CELLS + (row + MOST_CELLS)
 
+/**
+ * Whether a Controller draws nothing, under either Renderer, so it can't
+ * be said to be seen or not: a game's own, running the game, as often as
+ * not at 0, 0 and no size. Read untracked, as sleeping reads everything.
+ */
+function drawsNothing(controller: AnyController) {
+	return (
+		!controller.draw &&
+		!controller.data.children &&
+		controller.sprite().frames.length === 0 &&
+		controller.childControllers().length === 0
+	)
+}
+
 /** Sleeps `scene`'s Controllers while they're `sleepBeyond` outside what its camera sees. */
 export function createSleep(scene: Scene): Sleep {
 	let listed: CanvasControllers | undefined
 	let recs: Rec[] = []
 	let awake: Rec[] = []
 	const byListing = new Map<Listed, Rec>()
+	const byController = new Map<AnyController, Rec>()
+	let changes = 0
+	// Who's fallen asleep or woken, from the count after `logFrom` on, each
+	// noted with the count it took the count to: started again when anyone
+	// comes or goes, and when it's grown long.
+	let log: AnyController[] = []
+	let logCounts: number[] = []
+	let logFrom = 0
+	const LOG_MOST = 4096
+	const note = (rec: Rec) => {
+		log.push(rec.controller)
+		logCounts.push(changes + 1)
+	}
 	const grid = new Map<number, Set<Rec>>()
 	const everyTick = new Set<Rec>()
 	let moved: Rec[] = []
@@ -217,6 +259,9 @@ export function createSleep(scene: Scene): Sleep {
 		rec.unfollow = undefined
 		rec.track = undefined
 		byListing.delete(rec.listed)
+		if (byController.get(rec.controller) === rec) {
+			byController.delete(rec.controller)
+		}
 	}
 
 	/** Catches up with Controllers that have come or gone. */
@@ -224,6 +269,10 @@ export function createSleep(scene: Scene): Sleep {
 		const before = listed
 		listed = list
 		times++
+		changes++
+		log = []
+		logCounts = []
+		logFrom = changes
 		// Only added to the end, as `addController` adds them, so the rest
 		// are as they were
 		let kept = 0
@@ -277,6 +326,9 @@ export function createSleep(scene: Scene): Sleep {
 			moved: false,
 		}
 		byListing.set(listing, rec)
+		if (!byController.has(listing.controller)) {
+			byController.set(listing.controller, rec)
+		}
 		return rec
 	}
 
@@ -305,6 +357,7 @@ export function createSleep(scene: Scene): Sleep {
 				unfile(rec)
 				rec.asleep = false
 				woken.push(rec)
+				note(rec)
 			}
 
 			// Whoever's filed near the camera, once it's moved
@@ -391,6 +444,7 @@ export function createSleep(scene: Scene): Sleep {
 			let fallen = 0
 			const fallsAsleep = (rec: Rec) => {
 				if (rec.asleep || rec.controller.sleeps === false) return
+				if (drawsNothing(rec.controller)) return
 				read(rec.controller)
 				if (
 					meets(
@@ -409,6 +463,7 @@ export function createSleep(scene: Scene): Sleep {
 				rec.asleep = true
 				file(rec)
 				fallen++
+				note(rec)
 			}
 			for (const rec of fresh) fallsAsleep(rec)
 			fresh = []
@@ -422,6 +477,12 @@ export function createSleep(scene: Scene): Sleep {
 			}
 
 			if (fallen || woken.length) {
+				changes++
+				if (log.length > LOG_MOST) {
+					log = []
+					logCounts = []
+					logFrom = changes
+				}
 				// Those still awake, and those woken, in the Scene's order
 				woken.sort((a, b) => a.index - b.index)
 				const next: Rec[] = []
@@ -442,6 +503,15 @@ export function createSleep(scene: Scene): Sleep {
 	return {
 		tick,
 		awake: () => awake,
+		isAsleep: (controller) => byController.get(controller)?.asleep ?? false,
+		changes: () => changes,
+		changedSince: (since) => {
+			if (since < logFrom) return undefined
+			// The first noted after `since`
+			let from = logCounts.length
+			while (from > 0 && logCounts[from - 1] > since) from--
+			return log.slice(from)
+		},
 		dispose: () => {
 			for (const rec of recs) rec.unfollow?.()
 			recs = []
@@ -449,6 +519,7 @@ export function createSleep(scene: Scene): Sleep {
 			fresh = []
 			moved = []
 			byListing.clear()
+			byController.clear()
 			grid.clear()
 			everyTick.clear()
 		},

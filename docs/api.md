@@ -43,6 +43,7 @@ class Scene<C extends AnyController = AnyController> {
 	getSolidControllerRects(): Rect[]
 	resolveAsset(url: string): string
 	isActive(): boolean
+	isAsleep(controller: AnyController): boolean
 	nextRefresh(job: () => void): () => void
 	setWidth(width: number): void
 	destroy(): void
@@ -66,6 +67,10 @@ One running game world. It starts as soon as it's made. See
   Tick: where the solids were as it started. Outside a Tick it's the same
   as `getSolidControllerRects`. The list is shared: don't change it.
 - `isActive` is false while it's loading or a Modal is up.
+- `isAsleep` says whether a Controller is
+  [asleep](/guide/scenes#sleeping-far-from-the-camera), as of the last
+  Tick. An Attached Controller sleeps with whatever carries it. Always false
+  without `sleepBeyond`.
 - `nextRefresh` runs a job on the screen's next Refresh, as
   `requestAnimationFrame` does, or, asked during a Tick on the display Tick
   clock, at the end of the Refresh that Tick's in. It returns a function that
@@ -73,7 +78,8 @@ One running game world. It starts as soon as it's made. See
 - `destroy` stops it for good. Its Renderer calls it when it's unmounted.
 - `setup`, `load` and `preloadAssets` are public too, but the Scene runs
   them itself as it starts. `createCanvas` makes the `canvas` signal's
-  value.
+  value. `sleepChanges` and `sleptOrWokenSince` are for the Canvas
+  Renderer.
 
 ### `SceneOptions`
 

@@ -42,7 +42,7 @@ The options:
 | `draw` | Its [Draw Hook](/renderers/draw-hooks), for the Canvas Renderer. |
 | `drawReach` | How far its Draw Hook paints past its box. See [Draw Hooks](/renderers/draw-hooks#drawreach). |
 | `volatile` | Has the Canvas Renderer read it afresh every paint, for values that change without a signal. See [Canvas Renderer](/renderers/canvas-renderer#following-signals). |
-| `sleeps` | `false` keeps it awake however far it is from the camera, in a Scene with `sleepBeyond`. See [Sleeping](/guide/scenes#sleeping-far-from-the-camera). |
+| `sleeps` | `false` keeps it awake however far it is from the camera, in a Scene with `sleepBeyond`. One that draws nothing never sleeps. See [Sleeping](/guide/scenes#sleeping-far-from-the-camera). |
 
 ## Its data: `init`
 

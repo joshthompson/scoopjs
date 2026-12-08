@@ -145,6 +145,50 @@ describe('sleeping', () => {
 		s.destroy()
 	})
 
+	it("never sleeps one that draws nothing, as a game's own Controller doesn't", async () => {
+		const ran: number[] = []
+		const game = createController<ControllerBaseType>({
+			onEnterFrame: ({ $age }) => ran.push($age),
+			init: () => ({
+				id: 'game',
+				type: 'game',
+				x: () => 0,
+				y: () => 0,
+				width: () => 0,
+				height: () => 0,
+			}),
+		})
+		const s = await scene([game])
+		s.canvas.get().setX(5000)
+		vi.advanceTimersByTime(30)
+		expect(ran).toEqual([0, 1, 2])
+		expect(s.isAsleep(game)).toBe(false)
+		s.destroy()
+	})
+
+	it('sleeps one that draws nothing itself but carries something that does', async () => {
+		const ran: number[] = []
+		const carrier = createController<ControllerBaseType>({
+			onEnterFrame: ({ $age }) => ran.push($age),
+			init: () => ({
+				id: 'carrier',
+				type: 'carrier',
+				x: () => 1000,
+				y: () => 0,
+				width: () => 10,
+				height: () => 10,
+			}),
+		})
+		const part = thing('part', 1000)
+		carrier.attach(part)
+		const s = await scene([carrier])
+		vi.advanceTimersByTime(30)
+		expect(ran).toEqual([])
+		expect(s.isAsleep(carrier)).toBe(true)
+		expect(s.isAsleep(part)).toBe(true)
+		s.destroy()
+	})
+
 	it('only sleeps them in a Scene with sleepBeyond', async () => {
 		const far = thing('far', 5000)
 		const s = await scene([far], { sleepBeyond: undefined })
@@ -213,6 +257,7 @@ describe('sleeping', () => {
 		const place = { x: 1000 }
 		const drifting = createController<ControllerBaseType>({
 			volatile: true,
+			frames: ['a.png'],
 			onEnterFrame: () => ran.push(1),
 			init: () => ({
 				id: 'drifting',
