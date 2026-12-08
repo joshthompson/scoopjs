@@ -1,5 +1,17 @@
 # @joshthompson/scoopjs
 
+## 0.6.0
+
+### Minor Changes
+
+- [#13](https://github.com/joshthompson/scoopjs/pull/13) [`129fc5f`](https://github.com/joshthompson/scoopjs/commit/129fc5f1e229abaee56346f52a7a2923d4550f8e) Thanks [@joshthompson](https://github.com/joshthompson)! - Controllers can sleep far from the camera. A Scene's new `sleepBeyond` lets a Controller that far outside what the camera sees sleep: its `onEnterFrame` doesn't run, it doesn't age, and its Frames don't step, until the camera comes near. A Tick then costs what's near the camera, not the whole Scene: on a 5,000-Controller level, about 0.3 ms down to a few microseconds on a laptop. A Controller's `sleeps: false` keeps it awake however far off it goes. Nothing sleeps without `sleepBeyond`.
+
+### Patch Changes
+
+- [#13](https://github.com/joshthompson/scoopjs/pull/13) [`129fc5f`](https://github.com/joshthompson/scoopjs/commit/129fc5f1e229abaee56346f52a7a2923d4550f8e) Thanks [@joshthompson](https://github.com/joshthompson)! - A Tick costs less for every Controller, with nothing behaving any differently. A Controller's `age` is a plain number until something follows it, and a signal from then on, so one that nothing follows no longer writes a signal every Tick. A Controller that can never change Frame, with one Frame or none and no `frame` or `frames` from its data, is no longer stepped. A still Controller's Tick costs less than half what it did, and an animated one's about a sixth less.
+
+- [#13](https://github.com/joshthompson/scoopjs/pull/13) [`129fc5f`](https://github.com/joshthompson/scoopjs/commit/129fc5f1e229abaee56346f52a7a2923d4550f8e) Thanks [@joshthompson](https://github.com/joshthompson)! - Faster, with nothing drawn or blocked any differently. Adding, removing or attaching a Controller costs well under half what it did in a large Scene: the Scene and the Canvas Renderer no longer follow a signal for every Controller to notice it. Controllers that solids block are checked only against the solids near their move, with nothing made for each one. On WebKit, recolouring an image for a colour filter is six times as fast, and a filtered Sprite with a data-URL Frame no longer costs a long string every paint. The Scene's `checkSignals` costs about a third of what it did.
+
 ## 0.5.0
 
 ### Minor Changes
