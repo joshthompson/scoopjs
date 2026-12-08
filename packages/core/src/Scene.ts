@@ -118,12 +118,14 @@ export interface SceneOptions {
 	/**
 	 * Lets Controllers sleep while they're this far outside what the camera
 	 * sees, in the Scene's pixels: their `onEnterFrame` doesn't run, they
-	 * don't age, and their Frames don't step, until the camera comes within
-	 * this of them again. What a Tick costs is then what's near the camera,
+	 * don't age, their Frames don't step, and the Canvas Renderer neither
+	 * reads nor paints them, until the camera comes within this of them
+	 * again. What a Tick and a paint cost is then what's near the camera,
 	 * not the whole Scene. Where a Controller is, for this, is its `x`, `y`,
 	 * `width` and `height`, so allow for whatever its style or its parts
-	 * draw past that. A Controller's own `sleeps: false` keeps it awake
-	 * however far off it goes. Without it, none sleep.
+	 * draw past that, and for how far the camera moves in a Tick. A
+	 * Controller's own `sleeps: false` keeps it awake however far off it
+	 * goes, and one that draws nothing never sleeps. Without it, none sleep.
 	 */
 	sleepBeyond?: number
 	/**
@@ -312,6 +314,38 @@ export class Scene<C extends AnyController = AnyController> {
 		}
 		const request = requestAnimationFrame(() => job())
 		return () => cancelAnimationFrame(request)
+	}
+
+	/**
+	 * Whether `controller` is asleep: see `SceneOptions.sleepBeyond`. An
+	 * Attached Controller sleeps with whatever carries it. As of the last
+	 * Tick.
+	 */
+	isAsleep(controller: AnyController): boolean {
+		if (!this.sleep) return false
+		let top = controller
+		for (let carrier = top.carrier(); carrier; carrier = carrier.carrier()) {
+			top = carrier
+		}
+		return this.sleep.isAsleep(top)
+	}
+
+	/**
+	 * A count that goes up whenever a Controller falls asleep or wakes, so
+	 * whatever keeps who's asleep knows when to look again. For the Canvas
+	 * Renderer: not for games.
+	 */
+	sleepChanges(): number {
+		return this.sleep?.changes() ?? 0
+	}
+
+	/**
+	 * The Controllers the Scene lists that have fallen asleep or woken since
+	 * `sleepChanges()` was `since`, or `undefined` if everyone has to be
+	 * looked at again. For the Canvas Renderer: not for games.
+	 */
+	sleptOrWokenSince(since: number): readonly AnyController[] | undefined {
+		return this.sleep ? this.sleep.changedSince(since) : []
 	}
 
 	/** The Controllers to tick: those awake, in a Scene where they can sleep. */

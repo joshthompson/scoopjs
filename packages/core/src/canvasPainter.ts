@@ -502,6 +502,8 @@ export function createCanvasPainter(options: CanvasPainterOptions) {
 		smoothing = undefined
 		const pixelated = !!options.pixelated?.()
 		for (const entry of following.order()) {
+			// Further off the screen than it reaches: not read since it slept
+			if (entry.asleep) continue
 			paintController(ctx, entry, cameraRect, pixelated)
 		}
 	}
