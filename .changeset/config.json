@@ -3,7 +3,8 @@
 	"changelog": [
 		"@changesets/changelog-github",
 		{
-			"repo": "joshthompson/scoopjs"
+			"repo": "joshthompson/scoopjs",
+			"disableThanks": true
 		}
 	],
 	"commit": false,

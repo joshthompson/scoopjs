@@ -145,6 +145,10 @@ its name.
 - **The Version Packages PR.** On `main`, the release workflow keeps a pull
   request open, named "Version Packages", that bumps the version and writes
   the changelog from the changesets waiting.
+- **The release's title.** Each release in the changelog has a title, the
+  bold line under its version. The Version Packages PR starts it as the
+  first sentence of the biggest change; edit it there to say what the
+  release is about before merging.
 - **Publishing.** Merging that PR publishes the new version to GitHub
   Packages, as `@joshthompson/scoopjs`, with the repo's own token. Nothing
   goes out that CI wouldn't pass: the workflow lints, type-checks and tests

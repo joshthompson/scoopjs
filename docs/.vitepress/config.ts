@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { defineConfig } from 'vitepress'
+import { type MarkdownRenderer, defineConfig } from 'vitepress'
 
 // The version in the nav is Core's own, read at build time, so a release
 // shows on the site without anyone remembering to change it here.
@@ -12,6 +12,45 @@ const { version } = JSON.parse(
 
 const repo = 'https://github.com/joshthompson/scoopjs'
 
+// On the Changelog, a release's title is the bold line under its
+// `## x.y.z` heading (scripts/title-releases.mjs writes it there, since the
+// release Action needs the heading to be just the version). This moves it
+// into the heading, "0.4.0 — Faster, by reading less", so the outline shows
+// it too. It runs after the anchors are made, so links to #_0-4-0 still work
+// and the anchor link stays last.
+function titleReleases(md: MarkdownRenderer) {
+	md.core.ruler.push('release-titles', (state) => {
+		if (state.env.relativePath === 'changelog.md') moveTitles(state)
+	})
+}
+type State = Parameters<
+	Parameters<MarkdownRenderer['core']['ruler']['push']>[1]
+>[0]
+function moveTitles(state: State) {
+	const t = state.tokens
+	for (let i = 0; i + 5 < t.length; i++) {
+		const [open, heading, , para, body, close] = t.slice(i, i + 6)
+		if (open.type !== 'heading_open' || open.tag !== 'h2') continue
+		if (!/^\d+\.\d+\.\d+\S*$/.test(heading.content)) continue
+		if (para.type !== 'paragraph_open' || close.type !== 'paragraph_close')
+			continue
+		// The paragraph is only bold, perhaps with empty text either side.
+		const parts = (body.children ?? []).filter(
+			(p) => !(p.type === 'text' && p.content === ''),
+		)
+		const end = parts.findIndex((p) => p.type === 'strong_close')
+		if (parts[0]?.type !== 'strong_open' || end !== parts.length - 1) continue
+		const title = parts.slice(1, -1)
+		const last = title.at(-1)
+		if (last?.type === 'text') last.content = last.content.replace(/\.$/, '')
+		// After the version, before the anchor link the heading already has.
+		const dash = new state.Token('text', '', 0)
+		dash.content = ' — '
+		heading.children?.splice(1, 0, dash, ...title)
+		t.splice(i + 3, 3)
+	}
+}
+
 export default defineConfig({
 	title: 'ScoopJS',
 	description:
@@ -19,6 +58,11 @@ export default defineConfig({
 	// A project site: https://joshthompson.github.io/scoopjs/
 	base: '/scoopjs/',
 	lang: 'en-GB',
+	markdown: {
+		config(md) {
+			titleReleases(md)
+		},
+	},
 	themeConfig: {
 		nav: [
 			{
