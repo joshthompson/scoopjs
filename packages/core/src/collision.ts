@@ -40,9 +40,9 @@ export function blockBySolids(
 	const dy = y - prevY
 
 	// STEP 1 — attempt full move
-	const { hit, t } = sweepSolids(prevX, prevY, dx, dy, rects)
+	const t = earliestHit(rects, 0, 0, prevX, prevY, dx, dy)
 
-	if (!hit) {
+	if (t === 1) {
 		// no collision → accept full move
 		return
 	}
@@ -65,11 +65,7 @@ export function blockBySolids(
 	let remainX = dx * (1 - safeT)
 	let remainY = dy * (1 - safeT)
 
-	// Collision normal tells us which axis is blocked
-	const nx = hit.normalX
-	const ny = hit.normalY
-
-	if (Math.abs(nx) > Math.abs(ny)) {
+	if (Math.abs(hitNormalX) > Math.abs(hitNormalY)) {
 		// horizontal collision → cannot continue on X
 		remainX = 0
 	} else {
@@ -79,15 +75,9 @@ export function blockBySolids(
 
 	// STEP 3 — attempt sliding move
 	if (remainX !== 0 || remainY !== 0) {
-		const { hit: hit2, t: t2 } = sweepSolids(
-			midX,
-			midY,
-			remainX,
-			remainY,
-			rects,
-		)
+		const t2 = earliestHit(rects, 0, 0, midX, midY, remainX, remainY)
 
-		if (!hit2) {
+		if (t2 === 1) {
 			data.setX?.(midX + remainX)
 			data.setY?.(midY + remainY)
 		} else {
@@ -107,41 +97,21 @@ export function blockBySolidsRectPlayer(
 	prevX: number,
 	prevY: number,
 ) {
-	const player = {
-		x: data.x(),
-		y: data.y(),
-		width: data.width?.() ?? 0,
-		height: data.height?.() ?? data.width?.() ?? 0,
-	}
+	let x = data.x()
+	let y = data.y()
+	const width = data.width?.() ?? 0
+	const height = data.height?.() ?? data.width?.() ?? 0
 
-	if (player.x === prevX && player.y === prevY) return
+	if (x === prevX && y === prevY) return
 
 	const rects = data.scene?.solidRectsThisTick() ?? []
-	const dx = player.x - prevX
-	const dy = player.y - prevY
+	const dx = x - prevX
+	const dy = y - prevY
 
 	if (dx === 0 && dy === 0) return
 
-	// Expand obstacles
-	const expandedRects = rects.map((r) => ({
-		x: r.x - player.width,
-		y: r.y - player.height,
-		width: r.width + player.width,
-		height: r.height + player.height,
-	}))
-
-	let tMin = 1
-	let hitNormalX = 0
-	let hitNormalY = 0
-
-	for (const rect of expandedRects) {
-		const res = sweepPointAgainstRect(prevX, prevY, dx, dy, rect)
-		if (res && res.t < tMin) {
-			tMin = res.t
-			hitNormalX = res.normalX
-			hitNormalY = res.normalY
-		}
-	}
+	// Each solid grown by the rect's size, so the rect moves as a point
+	const tMin = earliestHit(rects, width, height, prevX, prevY, dx, dy)
 
 	// Nothing in the way: the move stands as it is. Otherwise every free move
 	// would come up short by the margin below, and set the position for nothing.
@@ -150,10 +120,10 @@ export function blockBySolidsRectPlayer(
 	const safeT = Math.max(0, tMin - 0.0001)
 
 	// Move up to collision
-	player.x = prevX + dx * safeT
-	player.y = prevY + dy * safeT
-	data.setX?.(player.x)
-	data.setY?.(player.y)
+	x = prevX + dx * safeT
+	y = prevY + dy * safeT
+	data.setX?.(x)
+	data.setY?.(y)
 
 	// Sliding
 	let remainX = dx * (1 - safeT)
@@ -166,61 +136,88 @@ export function blockBySolidsRectPlayer(
 	}
 
 	if (remainX !== 0 || remainY !== 0) {
-		let tSlideMin = 1
-		for (const rect of expandedRects) {
-			const res = sweepPointAgainstRect(
-				player.x,
-				player.y,
-				remainX,
-				remainY,
-				rect,
-			)
-			if (res && res.t < tSlideMin) {
-				tSlideMin = res.t
-			}
-		}
+		const tSlideMin = earliestHit(rects, width, height, x, y, remainX, remainY)
 		const safeSlideT = Math.max(0, tSlideMin - 0.0001)
-		data.setX?.(player.x + remainX * safeSlideT)
-		data.setY?.(player.y + remainY * safeSlideT)
+		data.setX?.(x + remainX * safeSlideT)
+		data.setY?.(y + remainY * safeSlideT)
 	}
 }
 
-function sweepSolids(
+// The normal of the side the last `earliestHit` hit first, and what `sweep`
+// found for the last solid it hit. Kept here rather than in an object for
+// each hit, as there's a sweep for every solid, for every Controller that
+// solids block, every Tick.
+let hitNormalX = 0
+let hitNormalY = 0
+let sweptT = 0
+let sweptNormalX = 0
+let sweptNormalY = 0
+
+/**
+ * How far along a move from (px, py) by (dx, dy) a point first hits any of
+ * `rects`, each grown right and down by `growX` and `growY` (a rect's size,
+ * to move it as a point), from 0 to just under 1; or 1 if it hits nothing.
+ * The side it hits is left in `hitNormalX` and `hitNormalY`. Of two hit at
+ * once, the first listed.
+ *
+ * A solid well clear of the box the move sweeps out is passed over without
+ * working out where the move would meet it. Clear by more than the move
+ * and its position could be out by in rounding, so the answer is exactly
+ * what sweeping every one would give.
+ */
+function earliestHit(
+	rects: Rect[],
+	growX: number,
+	growY: number,
 	px: number,
 	py: number,
 	dx: number,
 	dy: number,
-	rects: Rect[],
 ) {
+	const slack =
+		1e-9 * (1 + Math.abs(px) + Math.abs(py) + Math.abs(dx) + Math.abs(dy))
+	const left = Math.min(px, px + dx) - slack
+	const right = Math.max(px, px + dx) + slack
+	const top = Math.min(py, py + dy) - slack
+	const bottom = Math.max(py, py + dy) + slack
 	let tMin = 1
-	let hitRect = null
-	let hitNormalX = 0
-	let hitNormalY = 0
-
-	for (const rect of rects) {
-		const res = sweepPointAgainstRect(px, py, dx, dy, rect)
-		if (res && res.t < tMin) {
-			tMin = res.t
-			hitRect = rect
-			hitNormalX = res.normalX
-			hitNormalY = res.normalY
+	let normalX = 0
+	let normalY = 0
+	for (let i = 0; i < rects.length; i++) {
+		const rect = rects[i]
+		const x = rect.x - growX
+		const y = rect.y - growY
+		const width = rect.width + growX
+		const height = rect.height + growY
+		if (x > right || x + width < left || y > bottom || y + height < top) {
+			continue
+		}
+		if (sweep(px, py, dx, dy, x, y, width, height) && sweptT < tMin) {
+			tMin = sweptT
+			normalX = sweptNormalX
+			normalY = sweptNormalY
 		}
 	}
-
-	return {
-		hit: hitRect
-			? { rect: hitRect, normalX: hitNormalX, normalY: hitNormalY }
-			: null,
-		t: tMin,
-	}
+	hitNormalX = normalX
+	hitNormalY = normalY
+	return tMin
 }
 
-function sweepPointAgainstRect(
+/**
+ * Whether a point moving from (px, py) by (dx, dy) enters the rect (x, y,
+ * width, height) along the way: if so, when, from 0 to 1, and the normal of
+ * the side it enters by are left in `sweptT`, `sweptNormalX` and
+ * `sweptNormalY`.
+ */
+function sweep(
 	px: number,
 	py: number,
 	dx: number,
 	dy: number,
-	rect: Rect,
+	x: number,
+	y: number,
+	width: number,
+	height: number,
 ) {
 	let tEntry = Number.NEGATIVE_INFINITY
 	let tExit = Number.POSITIVE_INFINITY
@@ -229,8 +226,8 @@ function sweepPointAgainstRect(
 
 	// X
 	if (dx !== 0) {
-		const tx1 = (rect.x - px) / dx
-		const tx2 = (rect.x + rect.width - px) / dx
+		const tx1 = (x - px) / dx
+		const tx2 = (x + width - px) / dx
 		const txEntry = Math.min(tx1, tx2)
 		const txExit = Math.max(tx1, tx2)
 
@@ -241,14 +238,14 @@ function sweepPointAgainstRect(
 		}
 
 		tExit = Math.min(tExit, txExit)
-	} else if (px < rect.x || px > rect.x + rect.width) {
-		return null
+	} else if (px < x || px > x + width) {
+		return false
 	}
 
 	// Y
 	if (dy !== 0) {
-		const ty1 = (rect.y - py) / dy
-		const ty2 = (rect.y + rect.height - py) / dy
+		const ty1 = (y - py) / dy
+		const ty2 = (y + height - py) / dy
 		const tyEntry = Math.min(ty1, ty2)
 		const tyExit = Math.max(ty1, ty2)
 
@@ -259,13 +256,16 @@ function sweepPointAgainstRect(
 		}
 
 		tExit = Math.min(tExit, tyExit)
-	} else if (py < rect.y || py > rect.y + rect.height) {
-		return null
+	} else if (py < y || py > y + height) {
+		return false
 	}
 
 	if (tEntry >= 0 && tEntry <= 1 && tEntry <= tExit) {
-		return { t: tEntry, normalX: nx, normalY: ny }
+		sweptT = tEntry
+		sweptNormalX = nx
+		sweptNormalY = ny
+		return true
 	}
 
-	return null
+	return false
 }
