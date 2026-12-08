@@ -12,6 +12,10 @@
  * values that change without a signal saying so. Nor, for a while, is one
  * whose signals turn out to change every paint, since following it then
  * costs more than reading it does.
+ *
+ * One asleep, in a Scene with `sleepBeyond`, isn't read at all, however
+ * it changes: it's further off the screen than it reaches. Whatever's
+ * changed is read once it wakes.
  */
 import {
 	createEffect,
@@ -77,6 +81,11 @@ export interface Followed {
 	placed: Placed
 	/** Its `z-index`, as of the last `order()`. */
 	z: number
+	/**
+	 * Asleep, so not to be painted: what's kept for it may be out of date,
+	 * or never have been read at all.
+	 */
+	asleep: boolean
 }
 
 interface Entry extends Followed {
@@ -96,6 +105,10 @@ interface Entry extends Followed {
 	rest: number
 	/** How many it will be, the next time it turns out to be restless. */
 	restFor: number
+	/** What it's attached to at the top, which sleeps for it: itself if nothing. */
+	top: AnyController
+	/** Changed while it was asleep, so read once it wakes. */
+	deferred: boolean
 }
 
 export interface Following {
@@ -130,6 +143,14 @@ export function follow(
 		let stale: Entry[] = []
 		let volatiles: Entry[] = []
 		const restless = new Set<Entry>()
+		// Those changed while asleep, to read once they wake
+		const deferred = new Set<Entry>()
+		// Each one the Scene lists, with it and everything attached to it
+		let byTop = new Map<AnyController, Entry[]>()
+		// The Scene's count of who's fallen asleep and woken, and the cast,
+		// as of when each one's `asleep` was last looked at
+		let sleepCount = -1
+		let sleepCast = -1
 		let order: Followed[] = []
 		let orderStale = true
 		let paint = 0
@@ -150,6 +171,9 @@ export function follow(
 					streak: 0,
 					rest: 0,
 					restFor: REST_FOR,
+					top: controller,
+					asleep: false,
+					deferred: false,
 					track: createReaction(() => {
 						if (entry.gone || entry.stale) return
 						entry.stale = true
@@ -201,10 +225,12 @@ export function follow(
 					if (entry.seen === count) continue
 					entry.gone = true
 					restless.delete(entry)
+					deferred.delete(entry)
 					followed.delete(controller)
 					entry.unfollow()
 				}
 				volatiles = []
+				byTop = new Map()
 				for (const controller of present) {
 					let entry = followed.get(controller)
 					if (!entry) {
@@ -221,6 +247,12 @@ export function follow(
 					entry.volatile =
 						isVolatile(scene, controller) || carriedByVolatile(controller)
 					if (entry.volatile) volatiles.push(entry)
+					let top = controller
+					for (let c = top.carrier(); c; c = c.carrier()) top = c
+					entry.top = top
+					const family = byTop.get(top)
+					if (family) family.push(entry)
+					else byTop.set(top, [entry])
 				}
 			})
 			orderStale = true
@@ -266,13 +298,68 @@ export function follow(
 		// does: a Controller coming, going or being attached is all else that
 		// goes into it. It's worked out untracked, as the cast is.
 
+		/** Left unread while it's asleep, to be read once it wakes. */
+		const defer = (entry: Entry) => {
+			entry.stale = true
+			entry.deferred = true
+			deferred.add(entry)
+		}
+
+		/**
+		 * Who's asleep, looked at again only when someone's fallen asleep or
+		 * woken, or come or gone: those woken read, if they changed while
+		 * asleep.
+		 */
+		const lookForSleepers = () => {
+			const count = scene.sleepChanges()
+			if (count === sleepCount && castCount === sleepCast) return
+			// Only those who've fallen asleep or woken since, if that's known
+			const changed =
+				castCount === sleepCast
+					? scene.sleptOrWokenSince(sleepCount)
+					: undefined
+			sleepCount = count
+			sleepCast = castCount
+			if (changed) {
+				for (const top of changed) {
+					const family = byTop.get(top)
+					if (!family) continue
+					const asleep = scene.isAsleep(top)
+					for (const entry of family) {
+						entry.asleep = asleep
+						if (!asleep && entry.deferred) wake(entry)
+					}
+				}
+				return
+			}
+			for (const entry of followed.values()) {
+				entry.asleep = scene.isAsleep(entry.top)
+			}
+			for (const entry of deferred) if (!entry.asleep) wake(entry)
+		}
+
+		/** One woken that changed while it was asleep, read as it is now. */
+		const wake = (entry: Entry) => {
+			deferred.delete(entry)
+			entry.deferred = false
+			entry.stale = false
+			entry.streak = 1
+			entry.readAt = paint
+			readTracked(entry)
+		}
+
 		const upToDate = () => {
 			paint++
 			cast()
+			lookForSleepers()
 			const changedSince = stale
 			stale = []
 			for (const entry of changedSince) {
-				if (entry.gone || !entry.stale) continue
+				if (entry.gone || !entry.stale || entry.deferred) continue
+				if (entry.asleep) {
+					defer(entry)
+					continue
+				}
 				if (entry.volatile || entry.rest > 0) {
 					entry.stale = false
 					continue
@@ -292,10 +379,14 @@ export function follow(
 					restless.add(entry)
 				} else readTracked(entry)
 			}
-			for (const entry of volatiles) read(entry)
+			for (const entry of volatiles) if (!entry.asleep) read(entry)
 			for (const entry of restless) {
 				if (entry.volatile) restless.delete(entry)
-				else if (--entry.rest > 0) read(entry)
+				else if (entry.asleep) {
+					restless.delete(entry)
+					entry.rest = 0
+					defer(entry)
+				} else if (--entry.rest > 0) read(entry)
 				else {
 					restless.delete(entry)
 					entry.streak = 1
