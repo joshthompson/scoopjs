@@ -6,7 +6,7 @@
  * a Controller a game builds by hand has none, and is read through its
  * `sprite()` instead.
  */
-import type { JSX } from 'solid-js'
+import { type JSX, createSignal } from 'solid-js'
 import type { AnyController, ControllerBaseType } from './Controller'
 
 export interface ControllerParts<Kept = unknown> {
@@ -30,4 +30,18 @@ export function partsOf<Kept = unknown>(
 	controller: AnyController,
 ): ControllerParts<Kept> | undefined {
 	return (controller as { [parts]?: ControllerParts<Kept> })[parts]
+}
+
+// Changed whenever `createController`'s `attach` attaches anything, so a
+// Scene can follow this one signal to find out, rather than a signal for
+// each of its Controllers' parts: following thousands costs it far more
+// than adding or removing one does otherwise.
+const [attached, setAttached] = createSignal(undefined, { equals: false })
+
+/** Reads the signal `noteAttached` changes, for whatever's following it. */
+export const attachments: () => void = attached
+
+/** Says something made by `createController` has attached a part. */
+export function noteAttached() {
+	setAttached(undefined)
 }

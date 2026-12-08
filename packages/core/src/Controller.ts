@@ -1,4 +1,11 @@
-import { type Accessor, type JSX, type Setter, createSignal } from 'solid-js'
+import {
+	type Accessor,
+	type JSX,
+	type Setter,
+	type Signal,
+	createSignal,
+	getListener,
+} from 'solid-js'
 import type { Scene } from './Scene'
 import { recordCreation, tracingCreation } from './canvasIssues'
 import {
@@ -7,7 +14,7 @@ import {
 	isOverlapping,
 } from './collision'
 import type { Sprite } from './components/Sprite'
-import { recordParts } from './controllerParts'
+import { noteAttached, recordParts } from './controllerParts'
 import { type FrameStep, createFrameStepper, frameInterval } from './frames'
 import { drawnBox } from './geometry'
 import type { Vector } from './types'
@@ -78,6 +85,8 @@ export interface Controller<CP extends ControllerBaseType> {
 	 * `ControllerProps.volatile`. Its Scene's `volatile` without one.
 	 */
 	volatile?: boolean
+	/** `false` if it never sleeps: see `ControllerProps.sleeps`. */
+	sleeps?: boolean
 }
 
 /** How far each side of a Sprite's box a Draw Hook paints past it. */
@@ -189,6 +198,12 @@ export interface ControllerProps<T extends ControllerBaseType> {
 	 * that's `volatile`. Its Scene's `volatile` without one.
 	 */
 	volatile?: boolean
+	/**
+	 * `false` keeps it awake however far it is from the camera, in a Scene
+	 * with `sleepBeyond`: for one that has to keep going out of sight, such
+	 * as a rival in a race. Others sleep while they're far off.
+	 */
+	sleeps?: boolean
 }
 
 type ExtractControllerType<T> = T extends Controller<infer A> ? A : never
@@ -206,7 +221,17 @@ const joinClasses = (...classes: (string | undefined)[]) =>
 export function createController<CP extends ControllerBaseType>(
 	options: ControllerProps<CP>,
 ): Controller<CP> {
-	const [age, setAge] = createSignal<number>(0)
+	// How many Ticks it's had. A plain number until something follows it,
+	// such as a part `createConnectedController` moves by it, and a signal
+	// from then on: writing a signal every Tick costs half of what a still
+	// Controller's `onEnterFrame` does, and most are never followed.
+	let ageNow = 0
+	let ageFollowed: Signal<number> | undefined
+	const age = () => {
+		if (!getListener()) return ageNow
+		ageFollowed ??= createSignal(ageNow)
+		return ageFollowed[0]()
+	}
 	const onEnterFrame = options.onEnterFrame
 	const [childControllers, setChildControllers] = createSignal<AnyController[]>(
 		[],
@@ -225,7 +250,12 @@ export function createController<CP extends ControllerBaseType>(
 		randomStartFrame: options.randomStartFrame,
 	})
 	const stepFrame = (step: FrameStep) => {
-		stepOwnFrame(step)
+		// One with a Frame or none, that the game gives no others nor a
+		// `frame` to show, never changes Frame: most scenery. Asked every
+		// time, in case the game gives it some later.
+		if (data.frames || data.frame || (options.frames?.length ?? 0) > 1) {
+			stepOwnFrame(step)
+		}
 		const parts = childControllers()
 		for (let i = 0; i < parts.length; i++) parts[i].stepFrame(step)
 	}
@@ -247,6 +277,7 @@ export function createController<CP extends ControllerBaseType>(
 	const attach = (part: AnyController) => {
 		setChildControllers([...childControllers(), part])
 		setCarriers.get(part)?.(controller)
+		noteAttached()
 	}
 
 	const controller: Controller<CP> = {
@@ -271,7 +302,8 @@ export function createController<CP extends ControllerBaseType>(
 			}
 
 			if (blocked) blockBySolidsRectPlayer(data, prevX, prevY)
-			setAge(age() + 1)
+			ageNow++
+			ageFollowed?.[1](ageNow)
 
 			const parts = childControllers()
 			for (let i = 0; i < parts.length; i++) parts[i].onEnterFrame($scene)
@@ -299,6 +331,7 @@ export function createController<CP extends ControllerBaseType>(
 		controller.drawReach = reachOf(options.drawReach)
 	}
 	if (options.volatile !== undefined) controller.volatile = options.volatile
+	if (options.sleeps !== undefined) controller.sleeps = options.sleeps
 	setCarriers.set(controller, setCarrier)
 	// Where it was created, for a Canvas Issue to say. Only the error is
 	// kept: its stack is written out if the Controller turns out to have an
@@ -425,6 +458,8 @@ export function createConnectedController<
 	drawReach?: DrawReach
 	/** Read afresh every paint, as `createController`'s `volatile`. */
 	volatile?: boolean
+	/** Kept awake far from the camera, as `createController`'s `sleeps`. */
+	sleeps?: boolean
 	frame?: ($: ExtractControllerType<C>) => number
 	style?: ($: ExtractControllerType<C>) => JSX.CSSProperties
 	randomStartFrame?: boolean
@@ -472,5 +507,6 @@ export function createConnectedController<
 		draw: options.draw,
 		drawReach: options.drawReach,
 		volatile: options.volatile,
+		sleeps: options.sleeps,
 	})
 }

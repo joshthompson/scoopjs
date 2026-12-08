@@ -86,6 +86,9 @@ interface Entry extends Followed {
 	/** A signal it read has changed since it was last read. */
 	stale: boolean
 	gone: boolean
+	/** The last time round the cast it was in the Scene, and was gone through. */
+	seen: number
+	listed: number
 	/** The last paint it was read again for, and how many running that makes. */
 	readAt: number
 	streak: number
@@ -141,6 +144,8 @@ export function follow(
 					unfollow,
 					stale: true,
 					gone: false,
+					seen: 0,
+					listed: 0,
 					readAt: -1,
 					streak: 0,
 					rest: 0,
@@ -175,28 +180,49 @@ export function follow(
 
 		// Who's in the Scene, with what's kept for each. One taken out and
 		// put back is followed, and mounted, again.
+		//
+		// It follows the Scene's list of Controllers and nothing else: that
+		// changes whenever one comes, goes or is attached, which is all that
+		// changes who's here or who carries whom. So the rest is read
+		// untracked, since following a signal for each of thousands of
+		// Controllers costs far more than going through them again. Each
+		// time round is counted, and an entry marked with the count it was
+		// last seen in, rather than a set made of them all.
+		let castCount = 0
 		const cast = createMemo(() => {
-			const present = new Set(scene.getAllControllers())
-			for (const [controller, entry] of followed) {
-				if (present.has(controller)) continue
-				entry.gone = true
-				restless.delete(entry)
-				followed.delete(controller)
-				untrack(entry.unfollow)
-			}
-			volatiles = []
-			for (const controller of present) {
-				let entry = followed.get(controller)
-				if (!entry) {
-					entry = untrack(() => followOne(controller))
-					followed.set(controller, entry)
-					untrack(() => mounted(controller))
+			const present = scene.getAllControllers()
+			const count = ++castCount
+			untrack(() => {
+				for (const controller of present) {
+					const entry = followed.get(controller)
+					if (entry) entry.seen = count
 				}
-				// Read here, so one attached to something else is looked at again
-				entry.volatile =
-					isVolatile(scene, controller) || carriedByVolatile(controller)
-				if (entry.volatile) volatiles.push(entry)
-			}
+				for (const [controller, entry] of followed) {
+					if (entry.seen === count) continue
+					entry.gone = true
+					restless.delete(entry)
+					followed.delete(controller)
+					entry.unfollow()
+				}
+				volatiles = []
+				for (const controller of present) {
+					let entry = followed.get(controller)
+					if (!entry) {
+						entry = followOne(controller)
+						followed.set(controller, entry)
+						mounted(controller)
+					}
+					// One the Scene lists twice is followed once
+					if (entry.listed === count) continue
+					entry.listed = count
+					entry.seen = count
+					// Read here, so one attached to something else is looked at
+					// again
+					entry.volatile =
+						isVolatile(scene, controller) || carriedByVolatile(controller)
+					if (entry.volatile) volatiles.push(entry)
+				}
+			})
 			orderStale = true
 			return present
 		})
@@ -236,12 +262,9 @@ export function follow(
 			}
 			order = entries
 		}
-		// The draw order is kept too, until a `z-index` changes, or anything
-		// else that went into it says it has
-		const trackOrder = createReaction(() => {
-			orderStale = true
-			changed()
-		})
+		// The draw order is kept too, until a `z-index` changes or the cast
+		// does: a Controller coming, going or being attached is all else that
+		// goes into it. It's worked out untracked, as the cast is.
 
 		const upToDate = () => {
 			paint++
@@ -284,7 +307,7 @@ export function follow(
 			if (scene.options.volatile) inOrder()
 			else if (orderStale) {
 				orderStale = false
-				trackOrder(inOrder)
+				inOrder()
 			}
 			return order
 		}

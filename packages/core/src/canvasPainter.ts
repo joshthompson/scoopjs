@@ -22,6 +22,8 @@ import { partsOf } from './controllerParts'
 import { createFilterApplier } from './filterApplier'
 import { type Followed, type Placed, follow, place } from './following'
 import { type ParsedFrame, parsedFrame } from './frames'
+import type { Matrix } from './geometry'
+import type { ColourFilter, Shadow } from './styleTranslator'
 import type { Rect } from './types'
 
 /** An image ready to paint, with its natural size. */
@@ -134,6 +136,60 @@ function paintFrame(
 	}
 }
 
+// What `checkSignals` compares, field by field: it's every followed
+// Controller, every paint, and writing each out as JSON to compare cost five
+// times what reading the Controller did.
+
+/** The same number, counting one that isn't a number as the same as another. */
+const sameNumber = (a: number, b: number) =>
+	a === b || (Number.isNaN(a) && Number.isNaN(b))
+
+function sameColours(a: ColourFilter[], b: ColourFilter[]) {
+	if (a === b) return true
+	if (a.length !== b.length) return false
+	for (let i = 0; i < a.length; i++) {
+		if (a[i].name !== b[i].name || !sameNumber(a[i].amount, b[i].amount)) {
+			return false
+		}
+	}
+	return true
+}
+
+function sameShadow(a: Shadow | undefined, b: Shadow | undefined) {
+	if (a === b) return true
+	if (!a || !b) return false
+	return (
+		sameNumber(a.x, b.x) &&
+		sameNumber(a.y, b.y) &&
+		sameNumber(a.blur, b.blur) &&
+		a.colour === b.colour
+	)
+}
+
+function sameMatrix(a: Matrix | undefined, b: Matrix | undefined) {
+	if (a === b) return true
+	if (!a || !b) return false
+	return (
+		sameNumber(a.a, b.a) &&
+		sameNumber(a.b, b.b) &&
+		sameNumber(a.c, b.c) &&
+		sameNumber(a.d, b.d) &&
+		sameNumber(a.e, b.e) &&
+		sameNumber(a.f, b.f)
+	)
+}
+
+function sameRect(a: Rect | undefined, b: Rect | undefined) {
+	if (a === b) return true
+	if (!a || !b) return false
+	return (
+		sameNumber(a.x, b.x) &&
+		sameNumber(a.y, b.y) &&
+		sameNumber(a.width, b.width) &&
+		sameNumber(a.height, b.height)
+	)
+}
+
 /** Whether two Controllers' styles would be painted the same. */
 function sameStyle(a: Placed, b: Placed) {
 	const one = a.style
@@ -143,14 +199,14 @@ function sameStyle(a: Placed, b: Placed) {
 		one.hidden === other.hidden &&
 		one.pixelated === other.pixelated &&
 		a.own.translated.zIndex === b.own.translated.zIndex &&
-		JSON.stringify([one.colours, one.shadow]) ===
-			JSON.stringify([other.colours, other.shadow])
+		sameColours(one.colours, other.colours) &&
+		sameShadow(one.shadow, other.shadow)
 	)
 }
 
 /** Whether two Controllers would be painted in the same place. */
 function samePlace(a: Placed, b: Placed) {
-	return JSON.stringify([a.m, a.box]) === JSON.stringify([b.m, b.box])
+	return sameMatrix(a.m, b.m) && sameRect(a.box, b.box)
 }
 
 /**
@@ -262,7 +318,7 @@ export function createCanvasPainter(options: CanvasPainterOptions) {
 		if (!original) return
 		// Recoloured by the style's filter, where the context can't do it, or
 		// where the filter has stayed the same long enough to keep a copy
-		const loaded = filters?.image(resolved, original) ?? original
+		const loaded = filters?.image(original) ?? original
 		// `inner.rotation` turns only the Frame, not the box or the parts
 		// attached to it, about `inner.origin` or the middle, as the DOM
 		// Sprite's inner element does. Read from what the Controller was made

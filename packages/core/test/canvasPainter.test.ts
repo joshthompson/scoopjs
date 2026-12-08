@@ -1506,6 +1506,25 @@ describe('the Canvas Renderer paints', () => {
 				expect(recolourings()).toBe(2)
 			})
 
+			it('a copy for each image a filter recolours, a data URL as much as a file', () => {
+				const dataUrl = `data:image/png;base64,${'QUJD'.repeat(4000)}`
+				images.load('red.png', 10, 10, [255, 0, 0, 255])
+				images.load(dataUrl, 10, 10, [0, 0, 255, 255])
+				const dim = { filter: 'brightness(0.5)' }
+				const { ctx } = paint([
+					sprite('red', { style: dim }),
+					sprite('blue', { style: dim, frames: [dataUrl] }),
+					sprite('red', { style: dim }),
+				])
+				frames.run()
+				expect(ctx.draws.map(({ colour }) => colour)).toEqual([
+					[128, 0, 0, 255],
+					[0, 0, 128, 255],
+					[128, 0, 0, 255],
+				])
+				expect(recolourings()).toBe(2)
+			})
+
 			it('without keeping every copy an animated filter has made', () => {
 				loadAll('a')
 				const [brightness, setBrightness] = createSignal(1)
@@ -1927,6 +1946,45 @@ describe('the Canvas Renderer paints', () => {
 			scene.removeController('b')
 			repaint(ctx)
 			expect(order()).toEqual(['c.png', 'a.png'])
+		})
+
+		it('in a draw order that follows parts attached as the game runs', () => {
+			loadAll('a', 'b', 'hat', 'feather')
+			const a = sprite('a')
+			const hat = sprite('hat')
+			const { ctx } = paint([a, sprite('b')])
+			const order = () => ctx.draws.map((d) => d.image)
+			frames.run()
+			a.attach(hat)
+			repaint(ctx)
+			expect(order()).toEqual(['a.png', 'hat.png', 'b.png'])
+			hat.attach(sprite('feather', { style: { 'z-index': -1 } }))
+			repaint(ctx)
+			expect(order()).toEqual(['a.png', 'feather.png', 'hat.png', 'b.png'])
+		})
+
+		it('a Controller added twice, once', () => {
+			loadAll('a')
+			const mounted = vi.fn()
+			const a = createController<ControllerBaseType>({
+				frames: ['a.png'],
+				onMount: mounted,
+				init: () => ({
+					id: 'a',
+					type: 'a',
+					x: () => 0,
+					y: () => 0,
+					width: () => 10,
+					height: () => 10,
+				}),
+			})
+			const { scene, ctx } = paint([a])
+			frames.run()
+			scene.addController(a)
+			repaint(ctx)
+			// The Scene lists it twice, and the DOM Renderer would draw it twice
+			expect(ctx.draws.map((d) => d.image)).toEqual(['a.png', 'a.png'])
+			expect(mounted).toHaveBeenCalledTimes(1)
 		})
 
 		it('asking each Controller where it is only when a signal it read changes', () => {

@@ -96,6 +96,7 @@ interface SceneOptions {
 	skipChildren?: boolean // false
 	volatile?: boolean // false
 	checkSignals?: boolean // false
+	sleepBeyond?: number // none sleep
 }
 ```
 
@@ -189,12 +190,17 @@ interface ControllerProps<T extends ControllerBaseType> {
 	draw?: (data: DrawData<T>) => void
 	drawReach?: DrawReach
 	volatile?: boolean
+	sleeps?: boolean // true
 }
 ```
 
 `volatile` has the Canvas Renderer read the Controller afresh every paint,
 rather than when a signal changes. Without it, the Scene's `volatile`
 decides. See [Canvas Renderer](/renderers/canvas-renderer#following-signals).
+
+`sleeps: false` keeps the Controller awake however far it is from the
+camera, in a Scene with `sleepBeyond`. See
+[Sleeping](/guide/scenes#sleeping-far-from-the-camera).
 
 ### `ControllerBaseType`
 

@@ -80,24 +80,39 @@ function colourMatrix({ name, amount }: ColourFilter): ColourMatrix {
 	}
 }
 
-const clamp = (n: number) => Math.min(255, Math.max(0, n))
-
 /**
  * Recolours pixels in place, one filter after another. Each step's colours
  * are clamped before the next, as a page's are between filter functions.
+ *
+ * Every matrix is laid out in one flat array, and nothing is made for each
+ * pixel: WebKit, the only engine that recolours this way, makes what's
+ * made for a pixel every time, which took six times as long.
  */
-function recolourPixels(pixels: Uint8ClampedArray, filters: ColourFilter[]) {
-	const matrices = filters.map(colourMatrix)
+export function recolourPixels(
+	pixels: Uint8ClampedArray,
+	filters: ColourFilter[],
+) {
+	const steps = filters.length
+	const m = new Float64Array(steps * 9)
+	for (let s = 0; s < steps; s++) {
+		const rows = colourMatrix(filters[s])
+		for (let row = 0; row < 3; row++) {
+			for (let column = 0; column < 3; column++) {
+				m[s * 9 + row * 3 + column] = rows[row][column]
+			}
+		}
+	}
 	for (let i = 0; i < pixels.length; i += 4) {
 		let r = pixels[i]
 		let g = pixels[i + 1]
 		let b = pixels[i + 2]
-		for (const [red, green, blue] of matrices) {
-			;[r, g, b] = [
-				clamp(red[0] * r + red[1] * g + red[2] * b),
-				clamp(green[0] * r + green[1] * g + green[2] * b),
-				clamp(blue[0] * r + blue[1] * g + blue[2] * b),
-			]
+		for (let at = 0; at < steps * 9; at += 9) {
+			const red = m[at] * r + m[at + 1] * g + m[at + 2] * b
+			const green = m[at + 3] * r + m[at + 4] * g + m[at + 5] * b
+			const blue = m[at + 6] * r + m[at + 7] * g + m[at + 8] * b
+			r = Math.min(255, Math.max(0, red))
+			g = Math.min(255, Math.max(0, green))
+			b = Math.min(255, Math.max(0, blue))
 		}
 		pixels[i] = r
 		pixels[i + 1] = g
@@ -167,6 +182,103 @@ function filtered(
 	return { image: copy, width, height }
 }
 
+/** One thing kept for an image and a filter on it. */
+interface Kept<T> {
+	image: LoadedImage
+	filter: string
+	value: T
+}
+
+/**
+ * Things kept for an image and a filter on it, the least recently used
+ * first. Kept by the image itself, then by the filter, rather than by a
+ * string made of the image's URL and the filter: a URL can be a data URL
+ * thousands of characters long, and making and finding that string for
+ * every filtered Sprite, every paint, cost more than the rest of what's
+ * done for it.
+ */
+class ByImage<T> {
+	private byImage = new Map<LoadedImage, Map<string, Kept<T>>>()
+	private order = new Set<Kept<T>>()
+
+	get size() {
+		return this.order.size
+	}
+
+	get(image: LoadedImage, filter: string): T | undefined {
+		return this.byImage.get(image)?.get(filter)?.value
+	}
+
+	/** `get`, counting it as used now, so it's the last to go. */
+	use(image: LoadedImage, filter: string): T | undefined {
+		const kept = this.byImage.get(image)?.get(filter)
+		if (!kept) return
+		this.order.delete(kept)
+		this.order.add(kept)
+		return kept.value
+	}
+
+	set(image: LoadedImage, filter: string, value: T) {
+		let filters = this.byImage.get(image)
+		if (!filters) {
+			filters = new Map()
+			this.byImage.set(image, filters)
+		}
+		const old = filters.get(filter)
+		if (old) this.order.delete(old)
+		const kept = { image, filter, value }
+		filters.set(filter, kept)
+		this.order.add(kept)
+	}
+
+	delete(image: LoadedImage, filter: string) {
+		const filters = this.byImage.get(image)
+		const kept = filters?.get(filter)
+		if (!filters || !kept) return
+		this.order.delete(kept)
+		filters.delete(filter)
+		if (filters.size === 0) this.byImage.delete(image)
+	}
+
+	/** The one used longest ago. */
+	oldest(): Kept<T> | undefined {
+		return this.order.values().next().value
+	}
+
+	clear() {
+		this.byImage.clear()
+		this.order.clear()
+	}
+}
+
+// A list of colour filters as the context's `filter` takes it, worked out
+// once for each list: a Controller's list stays the same object for as long
+// as its style does.
+const cssFilters = new WeakMap<ColourFilter[], string>()
+function cssOf(colours: ColourFilter[]) {
+	let css = cssFilters.get(colours)
+	if (css === undefined) {
+		css = colours.length ? colours.map(cssFilter).join(' ') : 'none'
+		cssFilters.set(colours, css)
+	}
+	return css
+}
+
+// The same list rounded, for recolouring, and what it's kept by
+const roundedFilters = new WeakMap<
+	ColourFilter[],
+	{ colours: ColourFilter[]; key: string }
+>()
+function roundedOf(colours: ColourFilter[]) {
+	let kept = roundedFilters.get(colours)
+	if (!kept) {
+		const all = colours.map(rounded)
+		kept = { colours: all, key: all.map(cssFilter).join(' ') }
+		roundedFilters.set(colours, kept)
+	}
+	return kept
+}
+
 /**
  * Puts a Controller's style onto a context, for painting it: its alpha,
  * filter and shadow. Where the context has no `filter`, the colour filters
@@ -176,11 +288,13 @@ export function createFilterApplier(context: CanvasRenderingContext2D) {
 	// Asked once. Where a context has no `filter` of its own, as WebKit's
 	// hasn't, it's not a string.
 	const native = typeof context.filter === 'string'
-	// The colour filters set last, which a context without `filter` keeps here
+	// The colour filters set last, rounded, which a context without `filter`
+	// keeps here, and what its copies are kept by
 	let colours: ColourFilter[] = []
-	// Recoloured images by URL and rounded filters, the least recently used
-	// first.
-	const copies = new Map<string, LoadedImage>()
+	let coloursKey = ''
+	// Recoloured images by image and rounded filters, the least recently
+	// used first.
+	const copies = new ByImage<LoadedImage>()
 
 	// Where the context does have a `filter`, it still costs the browser far
 	// more to draw an image through it than to draw one plainly: every such
@@ -194,9 +308,9 @@ export function createFilterApplier(context: CanvasRenderingContext2D) {
 	let paintCount = 0
 	// For each image and filters not yet copied: the last paint it was drawn
 	// in, and how many in a row up to then.
-	const steady = new Map<string, { last: number; run: number }>()
-	// Filtered copies by URL and filters, the least recently used first
-	const steadyCopies = new Map<string, LoadedImage>()
+	const steady = new ByImage<{ last: number; run: number }>()
+	// Filtered copies by image and filters, the least recently used first
+	const steadyCopies = new ByImage<LoadedImage>()
 	let steadyPixels = 0
 
 	// What was last set on the context, so that nothing is set again to what
@@ -215,13 +329,13 @@ export function createFilterApplier(context: CanvasRenderingContext2D) {
 	 * A filtered copy of an image, once it's been drawn with these filters
 	 * for enough paints in a row, and if there's room to keep it.
 	 */
-	const steadyCopy = (key: string, loaded: LoadedImage, wanted: string) => {
-		const seen = steady.get(key)
+	const steadyCopy = (loaded: LoadedImage, wanted: string) => {
+		const seen = steady.get(loaded, wanted)
 		if (!seen) {
 			// An animated filter is a new one every Tick: forget them all
 			// rather than keep count of every value it's been.
 			if (steady.size >= 4096) steady.clear()
-			steady.set(key, { last: paintCount, run: 1 })
+			steady.set(loaded, wanted, { last: paintCount, run: 1 })
 			return
 		}
 		if (seen.last !== paintCount) {
@@ -233,13 +347,14 @@ export function createFilterApplier(context: CanvasRenderingContext2D) {
 		if (pixels > keptPixels / 4) return
 		const copy = filtered(loaded, wanted)
 		if (!copy) return
-		steady.delete(key)
-		steadyCopies.set(key, copy)
+		steady.delete(loaded, wanted)
+		steadyCopies.set(loaded, wanted, copy)
 		steadyPixels += pixels
-		for (const [oldest, old] of steadyCopies) {
-			if (steadyPixels <= keptPixels) break
-			steadyCopies.delete(oldest)
-			steadyPixels -= old.width * old.height
+		while (steadyPixels > keptPixels) {
+			const oldest = steadyCopies.oldest()
+			if (!oldest) break
+			steadyCopies.delete(oldest.image, oldest.filter)
+			steadyPixels -= oldest.value.width * oldest.value.height
 		}
 		return copy
 	}
@@ -280,17 +395,20 @@ export function createFilterApplier(context: CanvasRenderingContext2D) {
 			}
 			pending = undefined
 			if (native) {
-				const wanted = style.colours.length
-					? style.colours.map(cssFilter).join(' ')
-					: 'none'
+				// Most have none, which needs nothing looked up
+				const wanted = style.colours.length ? cssOf(style.colours) : 'none'
 				if (frameOnly && wanted !== 'none') {
 					pending = wanted
 				} else if (!known || filter !== wanted) {
 					filter = wanted
 					context.filter = wanted
 				}
+			} else if (style.colours.length === 0) {
+				colours = style.colours
 			} else {
-				colours = style.colours.map(rounded)
+				const kept = roundedOf(style.colours)
+				colours = kept.colours
+				coloursKey = kept.key
 			}
 			// A canvas's shadow isn't moved by its transform, so it's put
 			// where the transform would have taken it, as a page's is.
@@ -327,34 +445,32 @@ export function createFilterApplier(context: CanvasRenderingContext2D) {
 		},
 
 		/**
-		 * The image at `url` as it should be painted with the colour filters
-		 * set last: itself where the context draws them, or else a copy
-		 * recoloured.
+		 * An image as it should be painted with the colour filters set last:
+		 * itself where the context draws them, or else a copy recoloured.
+		 * The image is the one the painter keeps for its URL, so the same
+		 * image is the same object every time.
 		 */
-		image(url: string, loaded: LoadedImage): LoadedImage {
+		image(loaded: LoadedImage): LoadedImage {
 			if (native) {
 				if (pending === undefined) return loaded
-				const key = `${url} ${pending}`
-				const copy = steadyCopies.get(key) ?? steadyCopy(key, loaded, pending)
+				// Drawn most recently, so the last to go
+				const copy =
+					steadyCopies.use(loaded, pending) ?? steadyCopy(loaded, pending)
 				const wanted = copy ? 'none' : pending
 				if (!known || filter !== wanted) {
 					filter = wanted
 					context.filter = wanted
 				}
-				if (!copy) return loaded
-				// Drawn most recently, so the last to go
-				steadyCopies.delete(key)
-				steadyCopies.set(key, copy)
-				return copy
+				return copy ?? loaded
 			}
 			if (colours.length === 0) return loaded
-			const key = `${url} ${colours.map(cssFilter).join(' ')}`
-			const kept = copies.get(key)
-			copies.delete(key)
-			const copy = kept ?? recolour(loaded, colours)
-			copies.set(key, copy)
+			const kept = copies.use(loaded, coloursKey)
+			if (kept) return kept
+			const copy = recolour(loaded, colours)
+			copies.set(loaded, coloursKey, copy)
 			if (copies.size > keptCopies) {
-				copies.delete(copies.keys().next().value as string)
+				const oldest = copies.oldest()
+				if (oldest) copies.delete(oldest.image, oldest.filter)
 			}
 			return copy
 		},
