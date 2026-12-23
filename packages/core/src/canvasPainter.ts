@@ -51,6 +51,15 @@ export interface CanvasPainterOptions {
 	 * turn it off for itself with `image-rendering` in its style.
 	 */
 	pixelated?: Accessor<boolean>
+	/**
+	 * Paints at a whole number of the backing store's pixels to each of the
+	 * Renderer's, the nearest to what the screen wants, and leaves the page to
+	 * scale the canvas the rest of the way. Shapes a Draw Hook fills on whole
+	 * pixels then meet edge to edge: at a density like 2.74, the edge between
+	 * two falls part way across a pixel of the backing store, which is
+	 * blended, and shows as a hairline between them.
+	 */
+	wholePixels?: Accessor<boolean>
 	/** How images load: the browser's own way unless a test says otherwise. */
 	loadImage?: ImageLoader
 }
@@ -418,12 +427,18 @@ export function createCanvasPainter(options: CanvasPainterOptions) {
 		}
 		measureScale()
 		const { width: cssWidth, height: cssHeight } = size
-		const wanted = Math.min(
-			screen * cssScale,
+		const most = Math.min(
 			Math.sqrt(maxBackingArea / (cssWidth * cssHeight)),
 			maxBackingSide / cssWidth,
 			maxBackingSide / cssHeight,
 		)
+		let wanted = Math.min(screen * cssScale, most)
+		// A whole number of pixels to each of the Renderer's, the nearest, or
+		// the most there's room for
+		if (options.wholePixels?.()) {
+			const whole = Math.max(1, Math.round(wanted))
+			wanted = whole <= most ? whole : Math.max(1, Math.floor(most))
+		}
 		let width = Math.round(cssWidth * wanted)
 		let height = Math.round(cssHeight * wanted)
 		// Rounded down where rounding would take it over a limit
@@ -693,6 +708,12 @@ export function createCanvasPainter(options: CanvasPainterOptions) {
 				'image-rendering',
 				options.pixelated?.() ? 'pixelated' : '',
 			)
+			invalidate()
+		})
+		// Whole pixels or not, resized to suit at the next paint
+		createEffect(() => {
+			options.wholePixels?.()
+			exact = true
 			invalidate()
 		})
 		// The camera moving, between Ticks as well as in them

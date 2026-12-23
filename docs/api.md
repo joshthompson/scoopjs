@@ -411,6 +411,7 @@ The Canvas Renderer. See [Canvas Renderer](/renderers/canvas-renderer).
 ```ts
 interface CanvasRendererProps extends DomRendererProps {
 	pixelated?: boolean
+	wholePixels?: boolean
 }
 ```
 
