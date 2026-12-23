@@ -22,4 +22,10 @@ describe('CanvasRenderer', () => {
 			boolean | undefined
 		>()
 	})
+
+	it("can paint at a whole number of pixels to each of the Scene's", () => {
+		expectTypeOf<CanvasRendererProps['wholePixels']>().toEqualTypeOf<
+			boolean | undefined
+		>()
+	})
 })

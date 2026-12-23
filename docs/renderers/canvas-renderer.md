@@ -22,11 +22,12 @@ Hook](/renderers/draw-hooks), and whatever's left out is reported as a
 ## Props
 
 It takes every [prop the DOM Renderer takes](/renderers/dom-renderer#props),
-so a game switches by changing the component's name, and one more:
+so a game switches by changing the component's name, and two more:
 
 | Prop | Type | What it does |
 |---|---|---|
 | `pixelated` | `boolean` | Turns image smoothing off for every Sprite, so pixel art stays crisp when it's scaled, as `image-rendering: pixelated` does on the page. It also sets `image-rendering: pixelated` on the `<canvas>` itself. |
+| `wholePixels` | `boolean` | Paints at a whole number of the canvas's pixels to each of the Scene's, the nearest to the screen's, and leaves the page to scale the canvas the rest of the way, so shapes drawn on whole pixels meet edge to edge with no hairlines between them (see [Its size on the screen](#its-size-on-the-screen)). On with `pixelated`, unless it's set. |
 
 ## What stays a page element
 
@@ -180,6 +181,15 @@ export const Stage = (props: { scene: Scene }) => (
   a Sprite that isn't rotated or skewed is painted from a whole pixel of
   the screen, so the edges of pixel art aren't blended with what's behind
   them.
+- With `wholePixels`, which a `pixelated` Renderer has unless it says
+  otherwise, it's painted at a whole number of pixels to each of the
+  Scene's: the nearest to its size on the screen, at least one, and rounded
+  down rather than over the limits above. At 2 × 1.37, say, that's 3, and
+  the page shows the canvas at 2.74, as `image-rendering` says. Otherwise a
+  Draw Hook filling pixel art a pixel at a time, with `fillRect`, would show
+  hairlines between them: each edge part way across one of the canvas's
+  pixels, blended with what's behind it. It's as many pixels to paint as
+  before, give or take; at 2.74, a fifth more, and at 2.4, a third fewer.
 - A rotated Renderer is painted at the size of the box around it on the
   screen, which is more pixels than it needs.
 
@@ -292,7 +302,7 @@ changed since the last:
 - a Frame stepping, which on the `'display'` frame clock is between Ticks;
 - a Controller added or removed;
 - the Renderer resizing, or its size on the screen changing (see above);
-- `pixelated` changing;
+- `pixelated` or `wholePixels` changing;
 - an image loading;
 - a web font loading, for text a Draw Hook draws in it.
 

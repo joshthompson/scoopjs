@@ -103,7 +103,10 @@ describe('the Canvas Renderer paints', () => {
 	 */
 	function paint(
 		controllers: AnyController[],
-		options: Partial<SceneOptions> & { pixelated?: boolean } = {},
+		options: Partial<SceneOptions> & {
+			pixelated?: boolean
+			wholePixels?: boolean
+		} = {},
 	) {
 		const scene = new Scene('test', {
 			width: 100,
@@ -120,6 +123,7 @@ describe('the Canvas Renderer paints', () => {
 			scene,
 			canvas,
 			pixelated: () => options.pixelated ?? false,
+			wholePixels: () => options.wholePixels ?? false,
 			loadImage: images.loader,
 		})
 		cleanup.push(
@@ -1043,6 +1047,71 @@ describe('the Canvas Renderer paints', () => {
 			expect(canvas.width * canvas.height).toBeLessThanOrEqual(maxBackingArea)
 			expect([canvas.width, canvas.height]).toEqual([5333, 3000])
 			expect(ctx.draws[0].state.transform.a).toBeCloseTo(5333 / 960, 2)
+		})
+
+		describe("at a whole number of pixels to each of the Renderer's, with wholePixels", () => {
+			it('the nearest to what the screen wants', () => {
+				vi.stubGlobal('devicePixelRatio', 2)
+				loadAll('a', 'b')
+				const up = paint([sprite('a')], { wholePixels: true })
+				const down = paint([sprite('b')], { wholePixels: true })
+				// 2.74 and 2.4 pixels to each of the Renderer's
+				scaledBy(up.canvas, 1.37)
+				scaledBy(down.canvas, 1.2)
+				frames.run()
+				expect([up.canvas.width, up.canvas.height]).toEqual([300, 300])
+				expect(up.ctx.draws[0].state.transform.a).toBe(3)
+				expect([down.canvas.width, down.canvas.height]).toEqual([200, 200])
+				expect(down.ctx.draws[0].state.transform.a).toBe(2)
+			})
+
+			it('resized again when it changes', () => {
+				vi.stubGlobal('devicePixelRatio', 2)
+				loadAll('a')
+				const [whole, setWhole] = createSignal(false)
+				const scene = new Scene('test', {
+					...{ width: 100, height: 100, frameRate: 10 },
+					setup: (s) => s.addController(sprite('a')),
+				})
+				scene.loading.set(false)
+				const canvas = document.createElement('canvas')
+				const painter = createCanvasPainter({
+					...{ scene, canvas, wholePixels: whole },
+					loadImage: images.loader,
+				})
+				cleanup.push(
+					() => painter.dispose(),
+					() => scene.destroy(),
+				)
+				scaledBy(canvas, 1.37)
+				frames.run()
+				expect(canvas.width).toBe(274)
+				setWhole(true)
+				frames.run()
+				expect(canvas.width).toBe(300)
+			})
+
+			it('never less than one', () => {
+				loadAll('a')
+				const { canvas } = paint([sprite('a')], { wholePixels: true })
+				scaledBy(canvas, 0.3)
+				frames.run()
+				expect(canvas.width).toBe(100)
+			})
+
+			it('rounded down where rounding up would be bigger than a phone can make a canvas', () => {
+				vi.stubGlobal('devicePixelRatio', 3)
+				loadAll('a')
+				const { canvas } = paint([sprite('a')], {
+					width: 960,
+					height: 540,
+					wholePixels: true,
+				})
+				scaledBy(canvas, 4)
+				frames.run()
+				// At most 5.55 there's room for, so 5
+				expect([canvas.width, canvas.height]).toEqual([4800, 2700])
+			})
 		})
 
 		it("at less than one pixel to one of the Renderer's, if it must", () => {

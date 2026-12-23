@@ -9,6 +9,13 @@ export interface CanvasRendererProps extends DomRendererProps {
 	 * when it's scaled, as `image-rendering: pixelated` does on the page.
 	 */
 	pixelated?: boolean
+	/**
+	 * Paints at a whole number of the canvas's pixels to each of the scene's,
+	 * the nearest to the screen's, so shapes drawn on whole pixels meet edge
+	 * to edge with no hairlines between them; the page scales the canvas the
+	 * rest of the way. On with `pixelated`, unless it's set.
+	 */
+	wholePixels?: boolean
 }
 
 /**
@@ -29,6 +36,7 @@ export function CanvasRenderer(props: CanvasRendererProps) {
 			scene: props.scene,
 			canvas,
 			pixelated: () => !!props.pixelated,
+			wholePixels: () => props.wholePixels ?? !!props.pixelated,
 		})
 		onCleanup(() => painter.dispose())
 	})
